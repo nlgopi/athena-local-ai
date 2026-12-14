@@ -1,5 +1,7 @@
 # Athena
 
+**New to local AI?** [Run your first local model on a Mac](docs/first-model.md). Start with a small text model, then add voice or a second computer when you are ready.
+
 Athena is a voice assistant that runs in your house, on computers you own. You say "Hey Athena", and she answers out loud. A small model on a Mac mini decides whether the question is easy or hard. Easy questions stay on the Mac. Hard questions go across a direct Ethernet cable to an ASUS Ascent GX10, which runs the large models. The default models run locally. See [security and privacy](SECURITY.md) before using a microphone.
 
 The Mac mini is the part you talk to. It runs the Hermes Agent, the wake word, Kokoro text-to-speech, an on-screen display, and Ollama. The small routing model is `qwen3.5:4b-q8_0`. The Mac also keeps a larger local model, `qwen3.6:35b-a3b`, for answers that stay on the Mac.
@@ -37,7 +39,7 @@ flowchart LR
 - Ask for step-by-step guidance and review any suggested commands yourself.
 - Open an optional browser page on the GX10 if you want to type to the models directly.
 
-## Quick start
+## Quick start for two computers
 
 You need the two computers, a microphone (the Mac mini does not have one built in), a speaker, and a cable between the Ethernet ports. Full detail is in the [setup guide](docs/setup-guide.md).
 

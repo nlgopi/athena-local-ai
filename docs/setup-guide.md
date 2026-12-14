@@ -2,7 +2,9 @@
 
 This is the path from a fresh checkout to saying "Hey Athena". It assumes you are not a programmer. Each step says what to do, then the command or the click.
 
-Athena has two computers:
+For a first experiment without voice or a second machine, [try one small model](first-model.md).
+
+The full setup uses two computers.
 
 - **Mac mini** (`mac-mini.local` in these docs). She listens and speaks here.
 - **ASUS Ascent GX10** (`gx10.local`). The large models run here.
@@ -256,7 +258,7 @@ The optional `~/athena-clean/debug/miccheck.command` shows audio levels without 
 
 ## 11. Optional tests
 
-`optional-tests/` holds older checks. They are not installed, and they are not run by the health check or by GitHub. Several of them play sound through the speakers or expect recordings that are not in this repository. Read `optional-tests/README.md` before you run any of them. They will not pass on a fresh checkout.
+`optional-tests/` holds older checks. They are separate from installation and health checks. GitHub tests the synthetic benchmark with simulated inputs. Several of them play sound through the speakers or expect recordings that are not in this repository. Read `optional-tests/README.md` before you run any of them. They will not pass on a fresh checkout.
 
 ## 12. If something is wrong
 

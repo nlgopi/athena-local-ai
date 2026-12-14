@@ -10,7 +10,7 @@ These protections depend on Hermes loading the expected plugins and honoring its
 
 ## What stays on disk
 
-- The Athena listener and router omit transcript debug logs. Temporary voice files may exist during processing. A crash can leave files behind. The microphone level check uses memory only.
+- The Athena listener and router omit transcript debug logs. Temporary voice files may exist during processing. A crash can leave files behind. The microphone level check uses memory only. The optional wake benchmark works with synthetic speech in memory and never opens a microphone. Other live voice tests can still trigger the listener.
 - Background jobs and saving are off by default. With both `BACKGROUND=on` and `SAVE_RESULTS=on`, answers are written as owner-only text in `~/athena-clean/results`. An answer can quote the original question. The worker checks at startup and hourly for its own files older than 24 hours. Stopped machines retain files until the worker runs again. Turning saving off stops new writes.
 - Local Hermes sessions, third-party service logs, terminal scrollback, backups and optional audio tests have separate retention. Disabling Athena logging does not erase these. Never share runtime folders or raw debug output. Use the separate profile under `~/athena-clean/hermes`.
 - Keep real settings outside version control. Restart after changes. Use a dedicated, trusted cable only. Ollama traffic on the cable is plaintext and has no user authentication. The relay limits the source address to the configured Mac. Never expose it to a shared network or the internet.
