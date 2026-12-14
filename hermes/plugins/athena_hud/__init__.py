@@ -6,7 +6,7 @@
    and the visual hides. While Athena is working or talking: visual hides, speech muted, task keeps
    running; when done the result is printed in the Athena terminal plus one short spoken "done" line.
    "Hey Athena" reopens the visual in the same conversation.
-3. Interrupting: say "Athena" / "Hey Athena" / "Athena, stop" while she is talking and she stops
+3. Interrupting: say "Athena, stop" while she is talking and she stops
    talking and listens. Other talking over her is ignored (it never cancels her work).
 4. Wake/listen fixes, supervisor and speed-ups live in wakefix.py."""
 import gc, json, os, re, subprocess, sys, tempfile, threading, time, weakref
@@ -23,7 +23,6 @@ _BYE = re.compile(r"^(ok |okay )?(good ?bye|bye( bye)?|by|bye-bye)( now)?,? athe
 _BYE_ANY = re.compile(r"\b(good ?bye|bye( bye)?|by|bye-bye)( now)? athena\b")
 _STOP = re.compile(r"^(athena )?(stop|stop talking|cancel|cancel that|cancel it|wait|hold on|quiet|shush)( athena)?$")
 _STATUS = os.path.expanduser("~/athena-clean/run/status.json")   # gx10_router job status (spoken ETA)
-_CANCEL = os.path.expanduser("~/athena-clean/run/cancel")        # tells gx10_router to abort its GX10 call
 _ANNOUNCE = os.path.expanduser("~/athena-clean/run/announce.jsonl")  # finished background GX10 jobs (gx10_router)
 _ann = {"pos": None, "pending": []}
 _ANNOUNCED = os.path.expanduser("~/athena-clean/run/announced.json")   # job numbers offered + when (gx10_router reads)
@@ -369,10 +368,10 @@ class _Utterances:
         self.speech += loud
         self.silent = 0 if loud else self.silent + 1
         n = len(self.buf)                      # 80 ms per frame
-        if self.silent >= 9 or n >= 60:        # 0.7 s pause, or 4.8 s max
+        if self.silent >= 4 or n >= 60:        # 0.32 s pause, or 4.8 s max
             buf, speech = self.buf, self.speech
             self.buf, self.speech, self.silent = [], 0, 0
-            if speech >= 4:
+            if speech >= 2:
                 return self._text(np.concatenate(buf))
         return None
 
@@ -460,14 +459,9 @@ def _side_listener_loop():
                     _go_background(cli)
                 else:
                     _dismissed.set(); _mute(); _end_conv(cli, "bye heard while talking")
-            elif _STOP.match(n) or (wf and wf.match_wake(n, max_pos=1) is not None):
-                if getattr(cli, "_agent_running", False) and _STOP.match(n):
-                    try:
-                        open(_CANCEL, "w").write(str(time.time()))
-                    except OSError:
-                        pass
-                if talking:
-                    _mute()
+            elif talking and _STOP.fullmatch(n):
+                # Playback control must never cancel a background job.
+                _mute()
         except Exception as e:
             if wf:
                 wf.SHARED["side_open"] = False

@@ -7,7 +7,7 @@
    quiet, mic sensitivity tuned to the room. If nothing is heard right after the wake word she says
    "Sorry, I didn't catch that" and listens again; when the conversation ends she says "Standing by."
 3. A supervisor restarts the wake listener if it ever stops while Athena is idle.
-4. Speed: speech-to-text is pre-loaded, and a short "On it" plays as soon as a spoken request is sent.
+4. Speed: speech-to-text is pre-loaded, and a short "On it" plays only for slower replies.
 Speech is not debug-logged."""
 import difflib, os, random, re, subprocess, tempfile, threading, time, wave, queue
 
@@ -38,18 +38,23 @@ def _sim(a, b):
 
 
 def match_wake(text, max_pos=_MAX_NAME_POS):
-    """Fuzzy "hey athena" near the start (Whisper often hears "Hey Astina", "Hietina").
-    Returns the words after the name, or None."""
-    w = _norm(text).split()
-    for i, tok in enumerate(w[:max_pos + 1]):
-        cands = [(tok, i + 1)] + ([(tok + w[i + 1], i + 2)] if i + 1 < len(w) else [])
-        for c, nxt in cands:
-            pre = i > 0 and w[i - 1] in _PRE
-            glued = next((c[len(p):] for p in ("hey", "hie", "hay", "hi", "he") if c.startswith(p) and len(c) > len(p) + 2), None)
-            if (pre and (c in _ALIASES or _sim(c, "athena") >= 0.65)) or _sim(c, "athena") >= 0.83 \
-                    or (glued and (glued in _ALIASES or _sim(glued, "athena") >= 0.65)):
-                return " ".join(w[nxt:])
+    """Match an initial greeting and slice the original command at the name."""
+    text = text or ""
+    names = {"athena", "athina", "athene", "atena"}
+    for i, token in enumerate(re.finditer(r"[\w']+", text)):
+        if i > max_pos:
+            break
+        word = token.group().casefold()
+        if word in names or any(word == prefix + name for prefix in ("hey", "hi") for name in names):
+            return text[token.end():].lstrip(" \t\n,.:;!?")
+        if word not in _PRE:
+            break
     return None
+
+
+def pending_command(text, natural):
+    """Never submit a partial utterance cut off by the recording limit."""
+    return text if natural and text else None
 
 
 _BYE_WORDS = {"bye", "by", "buy", "bi", "bai", "goodbye", "good-bye", "byebye"}
@@ -128,7 +133,7 @@ class HybridWake:
             self.buf, self.pre = list(self.pre), []
         self.buf.append(frame.copy()); self.speech += loud
         self.silent = 0 if loud else self.silent + 1
-        natural = self.silent >= 10          # 0.8 s pause ends an utterance
+        natural = self.silent >= 7           # 0.56 s pause ends an utterance
         if natural or len(self.buf) >= 100:  # or 8 s max
             buf, speech = self.buf, self.speech
             self.buf, self.speech, self.silent = [], 0, 0
@@ -161,7 +166,7 @@ class HybridWake:
             rest = match_wake(text)
             if rest is not None and not speaking():
                 # One-breath request only when the utterance ended naturally (not cut at 8 s).
-                _pending_cmd["text"] = rest if (natural and len(rest.split()) >= 2) else None
+                _pending_cmd["text"] = pending_command(rest, natural)
                 self._fired.set()
         except Exception as e:
             pass
@@ -231,6 +236,18 @@ def play(text, wait=True):
     SHARED["speaking_until"] = time.time() + (0.8 if wait else 2.5)
 
 
+def _acknowledge(cli, sent):
+    time.sleep(0.65)
+    done = getattr(cli, "_voice_tts_done", None)
+    if (SHARED["last_req"][1] != sent or not SHARED["in_conv"]
+            or _ns["dismissed"].is_set() or _ns["background"].is_set()
+            or not getattr(cli, "_agent_running", False)
+            or SHARED["speaking_until"] > sent or speaking()
+            or (done is not None and not done.is_set())):
+        return
+    play(random.choice(ACKS), False)
+
+
 def note_request(cli, text):
     """Called just before a request goes to the model: clear 'awaiting', speak a quick acknowledgement."""
     SHARED["awaiting_first"] = False
@@ -241,7 +258,7 @@ def note_request(cli, text):
     SHARED["last_req"] = (t, time.time())
     if SHARED["in_conv"] and getattr(cli, "_voice_mode", False) and not _ns["dismissed"].is_set() \
             and not _ns["background"].is_set():
-        threading.Thread(target=play, args=(random.choice(ACKS), False), daemon=True).start()
+        threading.Thread(target=_acknowledge, args=(cli, SHARED["last_req"][1]), daemon=True).start()
 
 
 def end_conversation(cli, reason):
