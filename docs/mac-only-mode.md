@@ -19,6 +19,8 @@ The coder model `qwen3-coder:30b` lives on the GX10 only. Mac-only mode does not
 
 ## Turn routing off
 
+**First install?** Follow [the Mac-only first-run steps](first-model.md) to create the file before downloading models. The steps below also apply to an existing installation.
+
 Edit `~/athena-clean/athena.conf`. Set both of these lines:
 
 ```
