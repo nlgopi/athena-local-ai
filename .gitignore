@@ -1,0 +1,61 @@
+# Your real settings. The example file is committed. This one is not.
+athena.conf
+
+# Secrets and local environment
+.env
+.env.*
+*.env
+auth.lock
+**/credentials.json
+**/channel_directory.json
+
+# Models, voice weights, and other large downloads
+models/
+*.gguf
+*.onnx
+*.bin
+*.pt
+*.safetensors
+
+# Python environments and caches
+venv/
+.venv/
+.mamba/
+conda/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Logs, live state, and saved answers
+logs/
+**/logs/
+run/
+**/run/
+results/
+**/results/
+*.log
+*.bak*
+
+# Recordings. Do not commit anyone's voice.
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.aiff
+
+# Editor and OS clutter
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+*.pem
+*.key
+*.p12
+*.sqlite*
+*.db*
+*.m4a
+*.aac
+*.orig
+*.backup*
+*~

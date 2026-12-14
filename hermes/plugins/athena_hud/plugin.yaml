@@ -1,0 +1,6 @@
+name: athena_hud
+version: "1.4.0"
+description: "Athena helper: voice state for the full-screen visual, spoken replies, and the 'Bye Athena' command (hide + keep working in the background). Active only when started by ~/athena-clean/start.sh."
+author: "Athena setup (local)"
+provides_hooks:
+  - pre_llm_call

@@ -1,0 +1,178 @@
+# Hermes Agent config used by Athena -- ACTIVE SETTINGS ONLY.
+# Hermes' own file is much longer. Only the lines that Athena actually sets are kept here.
+# scripts/install-mac.sh writes the machine-specific lines into ~/athena-clean/hermes/config.yaml
+# from athena.conf. Editing this copy in the git repo does not change a running Mac.
+# delegation.base_url must match GX10_HOST and GX10_PORT in athena.conf.
+# When MAC_ONLY=on, point delegation.base_url at the Mac (http://127.0.0.1:11434/v1)
+# and delegation.model at MAC_MODEL. See docs/mac-only-mode.md.
+# $HOME below is expanded by the install script to your home folder.
+_config_version: 53
+database:
+  journal_mode: "wal"  # Supported values: "wal", "delete"
+runtime:
+  nofile_soft_limit: 4096
+  malloc_arena_max: 4
+attachments:
+  storage: "hermes-home"
+plugins:
+  hook_callback_timeout: 300
+  clone_timeout_seconds: 300
+  enabled:
+    - athena_hud
+    - gx10_router
+  disabled: []
+model:
+  default: "qwen3.6:35b-a3b"
+  provider: "custom"
+  base_url: "http://127.0.0.1:11434/v1"
+  context_length: 65536
+kanban:
+  review_dispatch: true
+cron:
+  catch_up_missed: true  # False skips past-grace recurring misses after planned downtime.
+terminal:
+  backend: "local"
+  cwd: "."  # For local backend: "." = current directory. Ignored for remote backends unless a backend documents otherwise.
+  timeout: 180
+  home_mode: "auto"
+  docker_mount_cwd_to_workspace: false  # SECURITY: off by default. Opt in to mount the launch cwd into Docker /workspace.
+  lifetime_seconds: 300
+  process_wait_auto_notify: true
+  client_env_passthrough: []  # e.g. ["GEM_HOME", "POETRY_HOME"]
+  container_cpu: 1              # CPU cores
+  container_memory: 5120        # Memory in MB (5120 = 5GB)
+  container_disk: 51200         # Disk in MB (51200 = 50GB)
+  container_persistent: true    # Persist filesystem across sessions (false = ephemeral)
+browser:
+  inactivity_timeout: 120
+tool_loop_guardrails:
+  warnings_enabled: true
+  hard_stop_enabled: false
+  non_interactive_hard_stop_enabled: true
+  warn_after:
+    exact_failure: 2
+    same_tool_failure: 3
+    idempotent_no_progress: 2
+  hard_stop_after:
+    exact_failure: 5
+    same_tool_failure: 8
+    idempotent_no_progress: 5
+compression:
+  enabled: true
+  checkpoint_required: false
+  progress_notices: false
+  threshold: 0.50
+  codex_gpt55_autoraise: true
+  target_ratio: 0.20
+  protect_last_n: 20
+  min_tail_user_messages: 1
+  max_attempts: 3
+  codex_app_server_auto: native
+  codex_responses_native: false
+  codex_responses_compact_threshold:
+  protect_first_n: 3
+  idle_compact_after_seconds: 0
+  hygiene_max_turn_hold_seconds: 10
+  proactive_prune_tokens: 0
+  proactive_prune_min_result_chars: 8000
+  proactive_prune_min_reclaim_tokens: 4096
+prompt_caching:
+  cache_ttl: "5m" # use "1h" for long sessions with pauses between turns
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  prefetch_spill_enabled: false
+  memory_char_limit: 2200   # ~800 tokens
+  user_char_limit: 1375     # ~500 tokens
+  nudge_interval: 10        # Nudge every 10 user turns (0 = disabled)
+max_concurrent_sessions:
+group_sessions_per_user: true
+hosted_rooms:
+  discussion:
+    max_rounds: 3
+    max_messages: 10  # Total visible bot replies, not per member
+streaming:
+  enabled: false
+skills:
+  creation_nudge_interval: 15
+agent:
+  max_turns: 500
+  reasoning_effort: "medium"
+  reasoning_overrides: {}
+  service_tier: ""
+  fast_auto_seconds: 60
+  daybreak: false
+  personalities: {}
+gateway:
+platform_toolsets:
+  cli: [clarify]
+  telegram: [hermes-telegram]
+  discord: [hermes-discord]
+  whatsapp: [hermes-whatsapp]
+  slack: [hermes-slack]
+  signal: [hermes-signal]
+  qqbot: [hermes-qqbot]
+stt:
+  enabled: true
+  local:
+    model: "small"             # tiny | base | small | medium | large-v3 | turbo
+  language: "en"               # Global hint; a nonempty provider language wins. Blank falls back to HERMES_LOCAL_STT_LANGUAGE, then auto-detect.
+  openai:
+    model: "whisper-1"         # whisper-1 | gpt-4o-mini-transcribe | gpt-4o-transcribe | gpt-transcribe
+    language: ""               # blank = inherit stt.language; set "en", "es", "fr", etc. to force
+    timeout: 60                # request timeout in seconds; increase for self-hosted model cold starts
+    max_retries: 1             # OpenAI SDK transport retries; set 0 to disable
+  provider: local
+code_execution:
+  timeout: 300         # Max seconds per script before kill (default: 300 = 5 min)
+  max_tool_calls: 50   # Max RPC tool calls per execution (default: 50)
+delegation:
+  base_url: "http://192.168.246.2:11434/v1"
+  api_key: "ollama"   # gitleaks:allow dummy placeholder; Ollama ignores the key
+  model: "qwen3.6:35b-a3b"
+  api_mode: "chat_completions"
+  max_iterations: 250                         # Max tool-calling turns per child (default: 250)
+display:
+  compact: false
+  cleanup_progress: false
+  suppress_warning_notifications: false
+  busy_input_mode: interrupt
+  background_process_notifications: concise
+  bell_on_complete: false
+  bell_on_prompt: false
+  streaming: true
+  skin: default
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+    offer_version: 2
+auth:
+  adopt_external_logins: false
+  codex_login_flow: device_code
+updates:
+  check: true
+  backup_keep: 5
+  non_interactive_local_changes: "stash"
+approvals:
+  mode: manual
+tts:
+  provider: kokoro
+  piper:
+    voice: en_US-amy-medium
+  providers:
+    kokoro:
+      type: command
+      command: $HOME/athena-clean/bin/athena-tts {input_path} {output_path}
+      output_format: wav
+      timeout: 120
+      voice_compatible: false
+wake_word:
+  provider: sherpa
+  phrase: hey athena
+  surface: cli
+  enabled: true
+  start_new_session: false
+voice:
+  thinking_sound: false
+  barge_in: false

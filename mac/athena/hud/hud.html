@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Athena</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#label{position:fixed;left:0;right:0;bottom:9vh;text-align:center;color:#7fe9ff;letter-spacing:.6em;font-size:2.2vh;font-weight:300;text-shadow:0 0 12px #00d0ff}
+#name{position:fixed;left:0;right:0;top:7vh;text-align:center;color:#bff6ff;letter-spacing:1.2em;font-size:3.2vh;font-weight:200;text-shadow:0 0 18px #00c8ff}
+#clock{position:fixed;right:4vw;top:4vh;color:#5fd8f5;font-size:1.8vh;letter-spacing:.3em;opacity:.7}
+#status{position:fixed;left:0;right:0;bottom:5vh;text-align:center;color:#ffc061;font-size:1.7vh;letter-spacing:.18em;opacity:.85;text-shadow:0 0 10px #ff9a00}
+#jobs{position:fixed;left:4vw;bottom:5vh;color:#7fe9ff;font-size:1.5vh;letter-spacing:.12em;line-height:1.7;opacity:.85;text-align:left;white-space:pre;font-family:Menlo,monospace}
+#hint{position:fixed;left:4vw;top:4vh;color:#3aa9c4;font-size:1.4vh;letter-spacing:.2em;opacity:.5}
+</style></head>
+<body><canvas id="c"></canvas><div id="name">ATHENA</div><div id="label">STANDBY</div><div id="clock"></div><div id="status"></div><div id="jobs"></div><div id="hint">PRESS ESC TO HIDE</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');let W,H,R;
+function rs(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;R=Math.min(W,H)*0.23}addEventListener('resize',rs);rs();
+const COL={idle:[0,190,255],listening:[0,230,255],thinking:[255,170,40],speaking:[90,220,255]};
+const TXT={idle:'STANDBY',listening:'LISTENING',thinking:'THINKING',speaking:'SPEAKING'};
+let state='idle',cur=[0,190,255],t0=performance.now(),energy=0,target=0;
+const parts=[...Array(140)].map(()=>({a:Math.random()*6.283,r:1.25+Math.random()*1.6,s:(Math.random()-.5)*.004,z:Math.random()}));
+function setState(s){if(s===state)return;state=s;document.getElementById('label').textContent=TXT[s]||s.toUpperCase()}
+const STG={thinking:'GX10 THINKING',writing:'GX10 WRITING',mac:'MAC CARRYING OUT THE GX10 PLAN'};
+function fmt(s){s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function showJob(j){const el=document.getElementById('status');if(!j){el.textContent='';return}
+ const t=Date.now()/1000-j.started;let x=(j.bg?'BACKGROUND \u00b7 ':'')+(STG[j.stage]||j.stage.toUpperCase())+' \u00b7 '+(j.title||'')+' \u00b7 '+fmt(t);
+ if(j.stage!=='mac'&&j.eta)x+=' / ~'+fmt(j.eta);if(j.chars)x+=' \u00b7 '+j.chars+' chars';if(j.queued>0)x+=' \u00b7 '+j.queued+' waiting';el.textContent=x}
+const JST={queued:'QUEUED',running:'RUNNING',ready:'READY',to_build:'READY TO BUILD',building:'BUILDING',done:'DONE',cancelled:'CANCELLED',failed:'FAILED'};
+function showJobs(js){const el=document.getElementById('jobs');if(!js||!js.length){el.textContent='';return}const now=Date.now()/1000;
+ el.textContent='JOBS\n'+js.map(j=>{let t='#'+j.n+'  '+(JST[j.state]||j.state)+'  '+(j.title||'');if(j.state==='running'&&j.started)t+='  '+fmt(now-j.started)+' / ~'+fmt(j.eta);return t}).join('\n')}
+async function poll(){try{const r=await window.pywebview.api.get_state();setState(r.state);showJob(r.job);showJobs(r.jobs)}catch(e){}setTimeout(poll,120)}
+addEventListener('pywebviewready',poll);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&window.pywebview)window.pywebview.api.dismiss()});
+function rgba(c,a){return`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`}
+function ring(r,w,a0,a1,c,al,blur){g.beginPath();g.arc(W/2,H/2,r,a0,a1);g.lineWidth=w;g.strokeStyle=rgba(c,al);g.shadowBlur=blur||0;g.shadowColor=rgba(c,1);g.stroke();g.shadowBlur=0}
+function frame(now){
+  const t=(now-t0)/1000,tc=COL[state]||COL.idle;for(let i=0;i<3;i++)cur[i]+=(tc[i]-cur[i])*0.06;
+  target=state==='speaking'?0.55+0.45*Math.abs(Math.sin(t*7.3)*Math.sin(t*3.1+1)):state==='listening'?0.35+0.25*Math.sin(t*4):state==='thinking'?0.3:0.1;
+  energy+=(target-energy)*0.15;
+  g.fillStyle='rgba(0,4,10,0.35)';g.fillRect(0,0,W,H);
+  const cx=W/2,cy=H/2,c=cur;
+  const bg=g.createRadialGradient(cx,cy,R*0.2,cx,cy,R*3.2);bg.addColorStop(0,rgba(c,0.10+energy*0.08));bg.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=bg;g.fillRect(0,0,W,H);
+  for(const p of parts){p.a+=p.s*(state==='thinking'?4:1);const pr=R*p.r*(1+energy*0.08*Math.sin(t*2+p.z*9));g.fillStyle=rgba(c,0.25+0.5*p.z);g.fillRect(cx+Math.cos(p.a)*pr,cy+Math.sin(p.a)*pr,2*devicePixelRatio,2*devicePixelRatio)}
+  g.save();g.translate(cx,cy);g.rotate(t*0.12);for(let i=0;i<120;i++){g.rotate(6.283/120);g.fillStyle=rgba(c,i%10===0?0.9:0.35);g.fillRect(R*1.62,-1,i%10===0?R*0.09:R*0.04,2*devicePixelRatio)}g.restore();
+  const spin=state==='thinking'?2.4:0.6;
+  for(let k=0;k<3;k++){const rr=R*(1.15+k*0.16),dir=k%2?-1:1,segs=6+k*3;for(let s=0;s<segs;s++){const a=s*6.283/segs+dir*t*spin*(0.5+k*0.3);ring(rr,(3-k)*2.2*devicePixelRatio,a,a+6.283/segs*0.62,c,0.55-k*0.12,18)}}
+  g.beginPath();const N=180;for(let i=0;i<=N;i++){const a=i/N*6.283;const amp=energy*R*0.16*(Math.sin(a*8+t*9)*0.5+Math.sin(a*13-t*6)*0.3+Math.sin(a*3+t*2)*0.2);const r=R*0.98+amp;const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r;i?g.lineTo(x,y):g.moveTo(x,y)}
+  g.lineWidth=2.5*devicePixelRatio;g.strokeStyle=rgba(c,0.9);g.shadowBlur=30;g.shadowColor=rgba(c,1);g.stroke();g.shadowBlur=0;
+  const pulse=1+energy*0.25+0.04*Math.sin(t*3);
+  const core=g.createRadialGradient(cx,cy,0,cx,cy,R*0.75*pulse);core.addColorStop(0,'rgba(255,255,255,0.95)');core.addColorStop(0.18,rgba(c,0.9));core.addColorStop(0.55,rgba(c,0.25));core.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=core;g.beginPath();g.arc(cx,cy,R*0.75*pulse,0,6.283);g.fill();
+  ring(R*0.5,3*devicePixelRatio,0,6.283,c,0.8,25);
+  g.save();g.translate(cx,cy);g.rotate(-t*0.8);for(let i=0;i<10;i++){g.rotate(6.283/10);g.fillStyle=rgba(c,0.6);g.fillRect(R*0.56,-R*0.03,R*0.14,R*0.06)}g.restore();
+  document.getElementById('clock').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body></html>

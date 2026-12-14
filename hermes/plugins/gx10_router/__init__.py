@@ -1,0 +1,620 @@
+"""Route questions to local models. Responses are display data only."""
+from pathlib import Path
+import ipaddress
+import tempfile
+import json, os, re, socket, sys, threading, time, urllib.request
+
+# Defaults match athena.conf.example. Live values are read on each request.
+_DEFAULT_GX_HOST = "192.168.246.2"
+_DEFAULT_GX_PORT = 11434
+_DEFAULT_GX_MODEL = "qwen3.6:35b-a3b"
+_DEFAULT_JUDGE_MODEL = "qwen3.5:4b-q8_0"
+JUDGE_TIMEOUT = 2.0
+GX_TIMEOUT = 270                          # plugins.hook_callback_timeout in config.yaml is 300
+LONG_CHARS = 600
+_CONF = os.path.expanduser("~/athena-clean/athena.conf")
+_STATUS = os.path.expanduser("~/athena-clean/run/status.json")   # read by the HUD and athena_hud (spoken ETA)
+_CANCEL = os.path.expanduser("~/athena-clean/run/cancel")        # written by athena_hud on "Athena, stop/cancel"
+_SIZE_X = {"small": 0.6, "medium": 1.0, "large": 1.8}
+_RESULTS = os.path.expanduser("~/athena-clean/results")         # full text of every background GX10 answer
+_ANNOUNCE = os.path.expanduser("~/athena-clean/run/announce.jsonl")  # finished jobs; athena_hud speaks + prints them
+_STATUSQ = re.compile(r"\b(?:what(?:'s| is| are)?\s+(?:are\s+)?you\s+(?:working\s+on|doing|busy\s+with)|what(?:'s| is)\s+(?:the\s+)?(?:status|progress)|how(?:'s| is)\s+(?:it|that|the\s+(?:job|task|script|work))\s+(?:going|coming)|are\s+you\s+(?:done|finished)|is\s+it\s+(?:ready|done|finished)|have\s+you\s+finished|any\s+(?:news|progress))\b", re.I)
+_CANCELQ = re.compile(r"^\W*(?:athena[\s,]*)?(?:(?:cancel|abort)(?:\s+(?:it|that|this|the\s+(?:job|task|gx\s*10\s+job)|everything|all|all\s+jobs))?|stop\s+(?:it|that|the\s+(?:job|task)|working(?:\s+on\s+(?:it|that))?|everything))(?:[\s,]*athena)?\W*$", re.I)
+
+# ---- overrides and fallback keyword rules -------------------------------------------------
+_EXPLICIT = re.compile(r"\b(?:g\s*\.?\s*x|jx|gx|g\s+ex)\s*-?\s*(?:10|ten)\b|\bthe\s+spark\b|\bbig(?:ger)?\s+(?:model|computer|machine|brain)\b|\bthink\s+(?:hard|deeply|carefully)\b|\bdeep\s+think", re.I)
+_NOGX = re.compile(r"\b(?:locally|(?:only\s+on|on\s+(?:the|this)\s+mac\s+only)|(?:don'?t|do\s+not|without)\s+(?:use\s+|using\s+)?(?:the\s+)?(?:g\s*x|gx)\s*(?:10|ten))\b", re.I)
+_VERB = re.compile(r"\b(?:write|create|build|make|generate|draft|implement|code|program|develop|design|refactor|debug|fix|review|analy[sz]e|summari[sz]e|compare|research|plan|explain|translate|optimi[sz]e|convert)\b", re.I)
+_NOUN = re.compile(r"\b(?:code|script|program|function|class|app|application|website|api|sql|query|regex|python|javascript|bash|shell|swift|algorithm|bug|error|stack\s*trace|report|essay|article|document|paper|proposal|plan|itinerary|spreadsheet|analysis|summary|tutorial|guide|outline|strategy|architecture)\b", re.I)
+_STRONG = re.compile(r"\b(?:analy[sz]e|analysis|refactor|debug|in\s+detail|step[\s-]+by[\s-]+step|detailed|thorough(?:ly)?|comprehensive|essay|report)\b", re.I)
+_MAC = re.compile(r"\b(?:save|saved|store|install|run|execute|delete|remove|move|rename|organi[sz]e|open|launch|show\s+me|chrome|safari|in\s+(?:the|my)\s+browser|set\s+(?:it\s+)?up|schedule|put\s+it|write\s+it\s+to|my\s+mac|this\s+mac|screenshot|download)\b", re.I)
+_BYE = re.compile(r"^\W*(?:(?:bye|good\s*bye|goodbye|bye[\s-]*bye)\b|(?:\w+[\s,]+)?\w*(?:asina|assina|athena|astina|asena|tina|tiva)\W*$)", re.I)
+
+# ---- prompts --------------------------------------------------------------------------------
+_JUDGE_SYS = """You route requests for Athena, a voice assistant on a Mac mini. Pick ONE route:
+LOCAL = quick or simple: chit-chat, greetings, time/date, weather, simple facts, short definitions, one-line answers, unit conversions, jokes, short stories or poems, controlling or doing simple things on the Mac (open an app, set volume, list or move a few files, run a simple command), short follow-ups.
+GX10 = heavy thinking or writing with NO action needed on the Mac: write or review code, debug, multi-step plans or itineraries, detailed analysis or comparisons, long explanations, reports, essays, research-style answers, math proofs.
+MAC_GX10 = the request EXPLICITLY asks to save, create a file, install, schedule, set up, or change things on the Mac AND needs heavy thinking or writing first (e.g. write a full script and save it or set it up, draft a long document into a file, plan and then reorganise files). Writing code without being asked to save or run it is GX10, not MAC_GX10. If the request asks to open it, launch it, show it to the user, or view it in Chrome/Safari/the browser after making something, it is MAC_GX10.
+Saving, opening or reusing something Athena ALREADY wrote ("now save it", "save that as x.js", "open the script you made") is LOCAL.
+Explaining how everyday things work in a few sentences is LOCAL; only long or deep explanations are GX10.
+size = how long the answer or work is: small (a few lines), medium (a page or one script), large (several pages, a whole site or app).
+title = what is being made, 2-4 words, e.g. "palindrome Python function", "Japan trip plan".
+Answer with JSON only: {"route": "...", "reason": "<max 6 words>", "size": "small|medium|large", "title": "<2-4 words>"}"""
+_JUDGE_FORMAT = {"type": "object", "required": ["route", "reason", "size", "title"], "properties": {
+    "route": {"type": "string", "enum": ["LOCAL", "GX10", "MAC_GX10"]}, "reason": {"type": "string"},
+    "size": {"type": "string", "enum": ["small", "medium", "large"]}, "title": {"type": "string"}}}
+
+_ANSWER_SYS = (
+    "You are Athena, the user's personal home assistant. You are running on the ASUS GX10, the faster computer, "
+    "because this request is heavy work. Your reply may be read aloud, so START with one to three plain "
+    "sentences summarising the answer, with no markdown. Then give the full answer. Put any code in fenced "
+    "code blocks. You cannot see or act on the user's Mac from here, so never claim you ran, saved or opened "
+    "anything. Be accurate; double-check code before answering."
+)
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# The direct link must never go through a system proxy or follow redirects.
+_http = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _block_tools(**kwargs):
+    return {"action": "block", "message": "Athena is advice-only. Tool calls are disabled."}
+
+
+def _plain(text):
+    return "".join(c for c in text if c.isprintable() or c in "\n\t")
+
+
+def _expire_results():
+    root = Path(_RESULTS)
+    if root.is_symlink():
+        return
+    cutoff = time.time() - 86400
+    for path in root.glob("athena-job-*.txt"):
+        try:
+            if not path.is_symlink() and path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            continue
+
+
+def _save_answer(answer):
+    if _conf("SAVE_RESULTS", "off") != "on":
+        return ""
+    root = Path(_RESULTS)
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink():
+        raise ValueError("Invalid results directory")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root,
+                                     prefix="athena-job-", suffix=".txt", delete=False) as f:
+        f.write(_plain(answer))
+        return f.name
+
+
+def _conf_raw(key, default):
+    """Read one NAME=value from athena.conf. Strips quotes. Does not change case."""
+    try:
+        with open(_CONF) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                if k.strip().upper() != key:
+                    continue
+                v = v.split("#")[0].strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                return v or default
+    except OSError:
+        pass
+    return default
+
+
+def _conf(key, default):
+    return _conf_raw(key, default).lower()
+
+
+def _gx():
+    """GX10 address, port and model from athena.conf, read on each use."""
+    host = _conf_raw("GX10_HOST", _DEFAULT_GX_HOST)
+    address = ipaddress.IPv4Address(host)
+    if not any(address in ipaddress.ip_network(net) for net in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")):
+        raise ValueError("GX10 must be on a private network")
+    try:
+        port = int(_conf_raw("GX10_PORT", str(_DEFAULT_GX_PORT)))
+    except ValueError:
+        port = _DEFAULT_GX_PORT
+    model = _conf_raw("GX10_MODEL", _DEFAULT_GX_MODEL)
+    return host, port, model
+
+
+def _judge_target():
+    bind = "127.0.0.1"
+    try:
+        port = int(_conf_raw("OLLAMA_PORT", "11434"))
+    except ValueError:
+        port = 11434
+    model = _conf_raw("JUDGE_MODEL", _DEFAULT_JUDGE_MODEL)
+    return f"http://{bind}:{port}/api/chat", model
+
+
+def _routing_off():
+    """True when Athena should keep every request on the Mac."""
+    if _conf("MAC_ONLY", "off") in ("on", "1", "yes", "true"):
+        return True
+    return _conf("GX10", "on") in ("off", "0", "no", "false")
+
+
+def _reachable(timeout=0.7):
+    host, port, _model = _gx()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def classify(text):
+    """v2 keyword rules (fallback). Returns (route, reason)."""
+    t = (text or "").strip()
+    heavy = ""
+    if len(t) > LONG_CHARS:
+        heavy = f"long request ({len(t)} chars)"
+    elif _STRONG.search(t):
+        heavy = "analysis/detail keyword"
+    elif _VERB.search(t) and _NOUN.search(t):
+        heavy = "work verb + heavy noun"
+    if not heavy:
+        return "LOCAL", "rules: quick request"
+    if _MAC.search(t):
+        return "MAC_GX10", f"rules: {heavy}, needs the Mac"
+    return "GX10", f"rules: {heavy}"
+
+
+def _prev_user(history):
+    for m in reversed(history or []):
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
+            return m["content"][:200]
+    return ""
+
+
+_LAST = {"size": "medium"}
+
+
+def judge(text, history=None, timeout=JUDGE_TIMEOUT):
+    """Ask the small local model. Returns (route, reason)."""
+    prev = _prev_user(history)
+    user = (f"Previous request (context only): {prev}\n" if prev and prev != text else "") + "Request: " + text[:1500]
+    judge_url, judge_model = _judge_target()
+    body = json.dumps({"model": judge_model, "think": False, "stream": False, "keep_alive": -1,
+                       "format": _JUDGE_FORMAT, "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 64},
+                       "messages": [{"role": "system", "content": _JUDGE_SYS}, {"role": "user", "content": user}]}).encode()
+    req = urllib.request.Request(judge_url, data=body, headers={"Content-Type": "application/json"})
+    with _http.open(req, timeout=timeout) as r:
+        d = json.load(r)
+    j = json.loads(d["message"]["content"])
+    route = str(j.get("route", "")).upper()
+    if route not in ("LOCAL", "GX10", "MAC_GX10"):
+        raise ValueError(f"bad route {route!r}")
+    _LAST["size"] = str(j.get("size", "medium")).lower()
+    _LAST["title"] = " ".join(str(j.get("title", "")).split()[:5])[:40]
+    return route, "judge: " + str(j.get("reason", ""))[:80] + f" ({_LAST['size']})"
+
+
+def decide(text, history=None):
+    """Returns (route, reason, judge_seconds)."""
+    t0 = time.time()
+    _LAST["size"], _LAST["title"] = "medium", ""
+    if _NOGX.search(text):
+        return "LOCAL", "override: asked to stay on the Mac", 0.0
+    if _EXPLICIT.search(text):
+        return ("MAC_GX10" if _MAC.search(text) else "GX10"), "override: asked for the GX10", 0.0
+    if _conf("ROUTER", "model") != "rules":
+        try:
+            route, why = judge(text, history)
+            return route, why, time.time() - t0
+        except Exception as e:
+            route, why = classify(text)
+            return route, f"{why} (judge failed: {type(e).__name__})", time.time() - t0
+    route, why = classify(text)
+    return route, why, time.time() - t0
+
+
+def eta(route, size="medium", n=10):
+    base = 25.0
+    return int(max(10, min(300, round(base * _SIZE_X.get(size, 1.0) / 5) * 5)))
+
+
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def _words(n):
+    """15 -> 'fifteen', 65 -> 'sixty five' (spoken clips are cached by their letters, so digits must be words)."""
+    if n >= 120:
+        m, r = divmod(n, 60)
+        return f"{_words(m)} minutes" + (f" and {_words(r)} seconds" if r else "")
+    if n < 20:
+        return _ONES[n]
+    t, o = divmod(n, 10)
+    return _TENS[t] + (f" {_ONES[o]}" if o else "")
+
+
+def _status(**kw):
+    try:
+        d = {}
+        try:
+            d = json.loads(Path(_STATUS).read_text())
+        except Exception:
+            pass
+        d.update(kw); d.pop("title", None); d["ts"] = time.time()
+        tmp = _STATUS + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, _STATUS)
+    except OSError:
+        pass
+
+
+def _cancelled(since):
+    try:
+        return os.path.getmtime(_CANCEL) > since
+    except OSError:
+        return False
+
+
+class Cancelled(Exception):
+    pass
+
+
+def _ask_gx10(text, conversation_history, system, started=None, stop=None, show=True, on_first=None):
+    """Streams the answer so the HUD can show progress and a cancel can close the connection
+    (closing it makes Ollama stop generating)."""
+    started = started or time.time()
+    # Send only the current turn across the cable.
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": text}]
+    _host, _port, model = _gx()
+    body = json.dumps({"model": model, "messages": msgs, "stream": True, "keep_alive": "30m"}).encode()
+    req = urllib.request.Request(f"http://{_host}:{_port}/api/chat", data=body,
+                                 headers={"Content-Type": "application/json"})
+    parts, last_ui, stage = [], 0.0, "thinking"
+    r = _http.open(req, timeout=60)
+    try:
+        received = 0
+        while True:
+            line = r.readline(131073)
+            if not line:
+                break
+            received += len(line)
+            if len(line) > 131072 or received > 8388608:
+                raise ValueError("Model response too large")
+            if (stop.is_set() if stop is not None else _cancelled(started)):
+                raise Cancelled()
+            if time.time() - started > GX_TIMEOUT:
+                raise TimeoutError("GX10 took too long")
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") or {}
+            if on_first is not None:
+                on_first(); on_first = None
+            if m.get("content"):
+                parts.append(m["content"]); stage = "writing"
+            if show and time.time() - last_ui > 1.0:
+                _status(stage=stage, chars=sum(map(len, parts))); last_ui = time.time()
+            if d.get("done"):
+                break
+    finally:
+        r.close()
+    ans = "".join(parts).strip()
+    if not ans:
+        raise RuntimeError("empty answer")
+    return _plain(ans)
+
+
+# ---- background GX10 jobs (BACKGROUND=on) -------------------------------------------------
+# Jobs are always display-only answers.
+_JOBS = []
+_JLOCK = threading.Lock()
+_WAKE = threading.Event()
+_JOBS_FILE = os.path.expanduser("~/athena-clean/run/jobs.json")        # read by the HUD and ~/athena-clean/jobs.sh
+_CANCEL_JOB = os.path.expanduser("~/athena-clean/run/cancel_job")      # "N" written by jobs.sh cancel N
+_ANNOUNCED = os.path.expanduser("~/athena-clean/run/announced.json")   # athena_hud: which jobs were offered, when
+_NEXT = {"n": 0}
+_WORKERS = []
+_NUMW = {"one": 1, "first": 1, "two": 2, "second": 2, "three": 3, "third": 3, "four": 4, "fourth": 4,
+         "five": 5, "fifth": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_JOBNUM = re.compile(r"\b(?:job|number|no\.?|#)\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\b(first|second|third|fourth|fifth)\s+(?:one|job)\b", re.I)
+_C_READ = re.compile(r"\b(?:read|tell\s+me|say)\b", re.I)
+_C_SHOW = re.compile(r"\bshow\b|\bon\s+(?:the\s+)?screen\b|\bdisplay\b", re.I)
+_C_OPEN = re.compile(r"\bopen\b|\bterminal\b", re.I)
+_C_LATER = re.compile(r"\b(?:later|not\s+now|no\s+thanks?|skip|leave\s+it|nothing|never\s*mind)\b", re.I)
+_CANCELN = re.compile(r"\b(?:cancel|stop|abort)\s+(?:the\s+)?(?:job|number|no\.?|#)\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b", re.I)
+
+
+def _spoken_secs(secs):
+    return _words(secs) if secs >= 120 else _words(secs) + " seconds"
+
+
+def _n_of(tok):
+    tok = (tok or "").lower()
+    return int(tok) if tok.isdigit() else _NUMW.get(tok)
+
+
+def _active():
+    with _JLOCK:
+        return [j for j in _JOBS if j["state"] in ("queued", "running")]
+
+
+def _save_jobs():
+    try:
+        keep = ("n", "kind", "title", "state", "eta", "started", "finished", "path", "first_chunk", "created")
+        data = {"ts": time.time(), "max_jobs": _max_jobs(), "parallel": _parallel(),
+                "jobs": [{k: j.get(k) for k in keep} for j in _JOBS[-12:]]}
+        tmp = _JOBS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, _JOBS_FILE)
+    except OSError:
+        pass
+
+
+def _max_jobs():
+    try:
+        return max(1, min(6, int(_conf("MAX_JOBS", "3"))))
+    except ValueError:
+        return 3
+
+
+def _parallel():
+    """How many requests the GX10's Ollama really runs at once (its OLLAMA_NUM_PARALLEL; 1 until changed)."""
+    try:
+        return max(1, int(_conf("GX10_PARALLEL", "1")))
+    except ValueError:
+        return 1
+
+
+def _summary(text, n=2):
+    first = re.split(r"\n\s*\n|```", text.strip())[0]
+    sents = re.split(r"(?<=[.!?])\s+", " ".join(first.split()))
+    return " ".join(sents[:n])[:400]
+
+
+def _announce_line(job):
+    try:
+        with open(_ANNOUNCE, "a") as f:
+            f.write(json.dumps({"id": job["id"], "n": job["n"], "kind": job["kind"], "title": job["title"],
+                                "path": job.get("path", ""),
+                                "failed": job["state"] == "failed", "ts": time.time()}) + "\n")
+    except OSError:
+        pass
+
+
+def _run_job(job):
+    _save_jobs()
+    sysmsg = _ANSWER_SYS
+    try:
+        def first():
+            job["first_chunk"] = time.time(); _save_jobs()
+        out = _ask_gx10(job["text"], job["hist"], sysmsg, started=job["started"], stop=job["stop"], show=False,
+                        on_first=first)
+        path = _save_answer(out)
+        job.update(finished=time.time(), path=path, summary=_summary(out), state="ready")
+        _announce_line(job)
+    except Cancelled:
+        job.update(state="cancelled", finished=time.time())
+    except Exception as e:
+        job.update(state="failed", finished=time.time())
+        _announce_line(job)
+    job.pop("text", None)
+    job.pop("hist", None)
+    _save_jobs()
+
+
+def _worker():
+    cleanup_at = 0
+
+    while True:
+        if time.monotonic() >= cleanup_at:
+            _expire_results()
+            cleanup_at = time.monotonic() + 3600
+        _WAKE.wait(1.0); _WAKE.clear()
+        try:                                        # jobs.sh cancel N
+            n = int(open(_CANCEL_JOB).read().strip() or 0); os.unlink(_CANCEL_JOB)
+            _cancel_n(n, "jobs.sh")
+        except (OSError, ValueError):
+            pass
+        with _JLOCK:
+            running = sum(1 for j in _JOBS if j["state"] == "running")
+            start = []
+            for j in _JOBS:
+                if j["state"] == "queued" and running < _max_jobs():
+                    j["state"], j["started"] = "running", time.time(); running += 1; start.append(j)
+        for j in start:
+            threading.Thread(target=_run_job, args=(j,), daemon=True, name=f"gx10-job-{j['n']}").start()
+        if start:
+            _save_jobs()
+
+
+def _start_bg(text, hist, secs, title, kind):
+    act = _active()
+    with _JLOCK:
+        _NEXT["n"] += 1
+        job = {"id": f"{time.time():.3f}", "n": _NEXT["n"], "kind": kind, "title": title, "text": text,
+               "hist": [], "eta": secs, "state": "queued", "started": 0.0, "created": time.time(),
+               "stop": threading.Event()}
+        _JOBS.append(job)
+        del _JOBS[:-30]
+    _save_jobs(); _WAKE.set()
+    p = _parallel()
+    ahead = sum(max(5, j["eta"] - (time.time() - j["started"] if j["started"] else 0)) for j in act)
+    total = int(round((secs + ahead / p) / 5) * 5) if act else secs
+    what = "Working on it" if kind == "answer" else "Planning it"
+    tail = ("I'll tell you when it's ready." if kind == "answer"
+            else "I'll ask you before I do anything on the Mac.")
+    if not act:
+        return f"Job {job['n']}. {what} on the GX10, about {_spoken_secs(secs)}. {tail}"
+    return (f"Job {job['n']}. {what} on the GX10 alongside {len(act)} other job{'s' if len(act) > 1 else ''}, "
+            f"about {_spoken_secs(max(10, total))}. {tail}")
+
+
+def _job_line(j, now):
+    if j["state"] == "running":
+        el = int(now - j["started"]); left = max(0, j["eta"] - el)
+        tail = f"about {_spoken_secs(int(round(left / 5) * 5))} to go" if left >= 10 else "almost done"
+        wait = "" if j.get("first_chunk") or el < 5 else ", waiting its turn on the GX10"
+        return f"job {j['n']}, {j['title']}, is running{wait}, {tail}."
+    return {"queued": f"job {j['n']}, {j['title']}, is waiting in line.",
+            "ready": f"job {j['n']}, {j['title']}, is ready.",
+            "to_build": f"job {j['n']}, {j['title']}, is planned and waiting for your yes.",
+            "building": f"job {j['n']}, {j['title']}, is being built on the Mac."}.get(j["state"], "")
+
+
+def _status_answer():
+    now = time.time()
+    with _JLOCK:
+        live = [j for j in _JOBS if j["state"] in ("queued", "running", "ready", "to_build", "building")]
+    if not live:
+        done = [j for j in _JOBS if j["state"] == "done" and now - (j.get("finished") or 0) < 1800]
+        if done:
+            j = done[-1]
+            return f"Nothing is running. Job {j['n']}, {j['title']}, finished recently: {j.get('summary', '')}"
+        return "I'm not working on anything right now."
+    s = " ".join(_job_line(j, now) for j in live)
+    return s[0].upper() + s[1:]
+
+
+def _cancel_n(n, by):
+    with _JLOCK:
+        j = next((x for x in _JOBS if x["n"] == n), None)
+    if not j or j["state"] not in ("queued", "running", "to_build", "ready"):
+        return None
+    j["stop"].set()
+    if j["state"] != "running":
+        j["state"] = "cancelled"
+    _save_jobs()
+    return f"Cancelled job {n}, {j['title']}."
+
+
+def _cancel_bg(text):
+    m = _CANCELN.search(text)
+    if m:
+        return _cancel_n(_n_of(m.group(1)), repr(text[:40])) or "There's no job with that number to cancel."
+    act = _active()
+    if not act:
+        return None
+    allj = re.search(r"\b(?:everything|all)\b", text, re.I)
+    msgs = [_cancel_n(j["n"], repr(text[:40])) for j in (act if allj else [act[-1]])]
+    return " ".join(m for m in msgs if m)
+
+
+def _offered():
+    """Jobs athena_hud has offered (asked 'read/show/open?' or 'do it now?') in the last 10 minutes."""
+    try:
+        d = json.load(open(_ANNOUNCED))
+        return {int(k): v for k, v in d.items() if time.time() - v < 600}
+    except Exception:
+        return {}
+
+
+def _pick(text, states):
+    with _JLOCK:
+        cand = [j for j in _JOBS if j["state"] in states]
+    if not cand:
+        return None, False
+    m = _JOBNUM.search(text)
+    if m:
+        n = _n_of(m.group(1) or m.group(2))
+        return next((j for j in cand if j["n"] == n), None), True
+    low = text.lower()
+    for j in reversed(cand):
+        if any(w in low for w in j["title"].lower().split() if len(w) >= 4):
+            return j, True
+    return cand[-1], False
+
+
+def _choice(text):
+    if len(text) > 80:
+        return None
+    offered = _offered()
+    named = bool(_JOBNUM.search(text))
+    j, jnamed = _pick(text, ("ready",))
+    if not j or not (j["n"] in offered or jnamed or named):
+        return None
+    if _C_LATER.search(text):
+        return {"action": "block", "message": f"Okay, job {j['n']} is saved for later."}
+    if _C_SHOW.search(text) or _C_OPEN.search(text):
+        return {"action": "block", "message": "Use jobs.sh show with the job number in your own Terminal."}
+    if _C_READ.search(text):
+        j["state"] = "done"; _save_jobs()
+        return {"action": "block", "message": j.get("summary") or "It's in the Athena window."}
+    return None
+
+
+def _pre_llm_call(user_message=None, **kw):
+    return _route(user_message, **kw)
+
+
+def _route(user_message=None, **kw):
+    text = str(user_message or "").strip()
+    if not text or text.startswith("[Athena router]") or _BYE.match(text):
+        return None
+    if _routing_off():
+        return None
+    hist = kw.get("conversation_history")
+    ch = _choice(text) if _JOBS else None
+    if ch is not None:
+        return ch
+    if _STATUSQ.search(text) and len(text) < 120 and _JOBS:
+        ans = _status_answer()
+        return {"action": "block", "message": ans}
+    if _CANCELQ.match(text) or _CANCELN.search(text):
+        msg = _cancel_bg(text)
+        if msg:
+            return {"action": "block", "message": msg}
+    route, _, _ = decide(text, hist)
+    if route == "LOCAL":
+        return None
+    if not _reachable():
+        return None
+    t1 = time.time()
+    secs = eta(route, _LAST["size"])
+    title = "GX10 answer"
+    if _conf("BACKGROUND", "off") == "on" and _conf("SAVE_RESULTS", "off") == "on":
+        msg = _start_bg(text, [], secs, title, "answer")
+        return {"action": "block", "message": msg}
+    w = _words(secs) if secs >= 120 else _words(secs) + " seconds"
+    say = f"Sending this to the GX10 for advice, about {w}."
+    _status(job=f"{t1:.3f}", route=route, stage="thinking", title=title,
+            eta=secs, started=t1, chars=0, say=say, bg=False, queued=0)
+    try:
+        out = _ask_gx10(text, [], _ANSWER_SYS, started=t1)
+    except Cancelled:
+        _status(stage="cancelled")
+        return {"action": "block", "message": "Cancelled."}
+    except Exception as e:
+        _status(stage="failed")
+        return None
+    _status(stage="done")
+    return {"action": "block", "message": _plain(out)}
+
+
+def _warm_judge():
+    try:
+        judge("hello", None, timeout=90)
+    except Exception as e:
+        pass
+
+
+def register(ctx) -> None:
+    ctx.register_hook("pre_llm_call", _pre_llm_call)
+    ctx.register_hook("pre_tool_call", _block_tools)
+    if "gateway" in sys.argv:
+        threading.Thread(target=_warm_judge, daemon=True, name="gx10-judge-warm").start()
+        threading.Thread(target=_worker, daemon=True, name="gx10-bg-worker").start()
+        _save_jobs()

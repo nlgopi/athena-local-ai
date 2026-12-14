@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Hermes calls this to turn reply text into speech.
+# athena-tts <text-file> <output.wav>
+# Uses the local voice server. If it is down, loads Kokoro directly (slower).
+set -euo pipefail
+
+_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/load-conf.sh
+source "${_root}/lib/load-conf.sh"
+
+if [[ $# -ne 2 ]]; then
+  echo "Usage: athena-tts <text-file> <output.wav>" >&2
+  exit 1
+fi
+
+in_file="$1"
+out_file="$2"
+url="http://${TTS_BIND}:${TTS_PORT}/tts"
+
+if curl -sf --max-time 60 --data-binary @"${in_file}" -H 'Content-Type: text/plain' -o "${out_file}" "${url}"; then
+  exit 0
+fi
+
+exec "${ATHENA_HOME}/venv/bin/python" "${ATHENA_HOME}/kokoro_server.py" "${in_file}" "${out_file}"
