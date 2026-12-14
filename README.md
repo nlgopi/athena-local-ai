@@ -1,4 +1,5 @@
 # Athena
+*Experimental personal project
 
 **New to local AI?** [Run your first local model on a Mac](docs/first-model.md). Start with a small text model, then add voice or a second computer when you are ready.
 
