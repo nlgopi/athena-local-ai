@@ -1,0 +1,23 @@
+# Athena cable link: publish local Ollama on the direct Ethernet cable only.
+# Install path: ~/.config/systemd/user/athena-ollama-link.service
+# scripts/install-gx10.sh copies this file and turns it on. No administrator password.
+#
+# Addresses come from ~/athena-clean/athena.conf (the same file the Mac uses).
+# Defaults below match athena.conf.example. The settings file overrides them.
+# Ollama itself stays on 127.0.0.1. This unit is only a relay.
+#
+# Needs the socat program. The installer asks before using sudo to install it.
+
+[Unit]
+Description=Athena link: expose local Ollama on the direct Ethernet cable only
+After=network-online.target
+
+[Service]
+# Every value comes from ~/athena-clean/athena.conf. Do not hard-code addresses here.
+EnvironmentFile=%h/athena-clean/athena.conf
+ExecStart=/usr/bin/socat TCP4-LISTEN:${OLLAMA_PORT},bind=${GX10_CABLE_IP},reuseaddr,fork,range=${MAC_CABLE_IP}/32 TCP:127.0.0.1:${OLLAMA_PORT}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

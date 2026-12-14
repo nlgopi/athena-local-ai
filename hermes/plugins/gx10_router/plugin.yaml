@@ -1,0 +1,7 @@
+name: gx10_router
+version: "5.0.0"
+description: "Athena: the judge model (JUDGE_MODEL in athena.conf, default qwen3.5:4b-q8_0) decides per request whether the Mac answers (LOCAL), the GX10 answers (GX10), or the GX10 explains a plan for manual review (MAC_GX10). Overrides: say use the GX10 or locally. Falls back to keyword rules if the judge fails, and to local if the GX10 is unreachable. Switches in ~/athena-clean/athena.conf: MAC_ONLY=on|off, GX10=on|off, ROUTER=model|rules."
+author: "Athena setup (local)"
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call

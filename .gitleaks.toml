@@ -1,0 +1,11 @@
+title = "Athena"
+
+[extend]
+useDefault = true
+
+# Ollama does not check API keys. The Hermes config uses the word "ollama"
+# as a dummy value so the client will start. It is not a credential.
+[[allowlists]]
+description = "Dummy Ollama API key placeholder"
+regexTarget = "line"
+regexes = ['''api_key:\s*"ollama"''']

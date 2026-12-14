@@ -1,0 +1,30 @@
+# Optional browser window onto the GX10's models. Athena does not use it.
+# This file was written for the repository. It was not copied from a machine.
+#
+# Ollama listens only on 127.0.0.1, so the container shares the host network.
+# Open WebUI also stays on 127.0.0.1, so other computers cannot open it.
+# The image tag is the version that was seen on the GX10 (0.13.3).
+# If the download fails, change the tag to main.
+#
+# Ports follow athena.conf.example (OLLAMA_PORT 11434, OPEN_WEBUI_PORT 8080).
+# scripts/install-gx10.sh writes a copy under ~/athena-clean/open-webui with the
+# ports from your athena.conf.
+#
+# Start: docker compose up -d
+# Stop:  docker compose down
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.13.3
+    container_name: athena-open-webui
+    network_mode: host
+    environment:
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      HOST: 127.0.0.1
+      PORT: "8080"
+    volumes:
+      - open-webui:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  open-webui:

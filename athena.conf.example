@@ -1,0 +1,79 @@
+# Athena settings.
+# The install scripts copy this file to athena.conf. Edit athena.conf after that.
+# athena.conf is not committed (see .gitignore). This example is safe to commit.
+#
+# Rules for this file:
+# - One NAME=value per line. No spaces around the equals sign.
+# - Put comments on their own lines, starting with #.
+# - Quote a value only when it contains a space (the wake word does).
+# - Keep values simple. The scripts read this file as validated data,
+#   and the GX10 cable service reads it as a systemd environment file.
+# - Use the same addresses and model names on the Mac and on the GX10.
+
+# --- Names (placeholders, not a real network) ---
+MAC_HOST=mac-mini.local
+GX10_HOST=192.168.246.2
+# Port the Mac uses to reach Ollama on the GX10. Keep it the same as OLLAMA_PORT.
+GX10_PORT=11434
+
+# --- Direct Ethernet cable. These are example addresses, not a home Wi-Fi. ---
+# Mac end of the cable, GX10 end of the cable, and the subnet the link accepts.
+MAC_CABLE_IP=192.168.246.1
+GX10_CABLE_IP=192.168.246.2
+CABLE_SUBNET=192.168.246.0/24
+CABLE_PREFIX=24
+
+# --- Ports. Ollama stays on localhost. The cable link is a separate relay. ---
+OLLAMA_PORT=11434
+OLLAMA_BIND=127.0.0.1
+TTS_PORT=8880
+TTS_BIND=127.0.0.1
+OPEN_WEBUI_PORT=8080
+OPEN_WEBUI_BIND=127.0.0.1
+
+# --- Models ---
+# Mac answers quick questions with MAC_MODEL and routes with JUDGE_MODEL.
+# The GX10 does heavy work with GX10_MODEL. GX10_CODER_MODEL is installed and available.
+MAC_MODEL=qwen3.6:35b-a3b
+JUDGE_MODEL=qwen3.5:4b-q8_0
+GX10_MODEL=qwen3.6:35b-a3b
+GX10_CODER_MODEL=qwen3-coder:30b
+
+# --- Ollama runtime (used when Athena starts Ollama on the Mac) ---
+# The GX10's system Ollama does not read this file. See the setup guide.
+OLLAMA_CONTEXT_LENGTH=65536
+OLLAMA_KEEP_ALIVE=-1
+OLLAMA_NUM_PARALLEL=1
+OLLAMA_MAX_LOADED_MODELS=2
+
+# --- Voice and wake word ---
+# Voice names: a = American, b = British; f = female, m = male. af_heart is the default.
+# List and preview voices with ~/athena-clean/voices.sh after install.
+VOICE=af_heart
+SPEED=1.0
+WAKE_WORD="hey athena"
+
+# --- Where work runs ---
+# MAC_ONLY=on keeps every request on the Mac. GX10=off does the same for the router.
+# Set both. Then follow docs/mac-only-mode.md so Hermes helpers use the Mac too.
+MAC_ONLY=off
+GX10=on
+# model = the small judge model decides. rules = keyword rules only.
+ROUTER=model
+# on = heavy jobs run in the background and Athena keeps listening.
+BACKGROUND=off
+# How many background jobs Athena will accept at once (1-6).
+MAX_JOBS=3
+# How many requests the GX10 really runs at once. Keep this equal to the
+# GX10's OLLAMA_NUM_PARALLEL. It is 1 until you change the GX10 on purpose.
+GX10_PARALLEL=1
+# on = after a job is ready, Athena listens for read / show / open / later.
+ASK_AFTER_READY=on
+
+# --- On the Mac ---
+HUD=on
+SPEAK_REPLIES=on
+LAUNCHD_LABEL=com.example.athenaclean
+
+# Background answers require SAVE_RESULTS=on. Only answers are stored, for up to a day of active use.
+SAVE_RESULTS=off

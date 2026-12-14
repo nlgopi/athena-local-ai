@@ -1,0 +1,25 @@
+# OPTIONAL. Not installed by scripts/install-gx10.sh.
+# The GX10's system Ollama serves one request at a time until you add this.
+# Four requests at once currently wait in a queue (about 22 seconds for four
+# short replies). See ROADMAP.md and docs/hardware-facts.md.
+#
+# This file needs an administrator password. The install script does not run it.
+# Edit the number to match OLLAMA_NUM_PARALLEL and GX10_PARALLEL in athena.conf
+# (try 3, 4, or 5, then measure). Then:
+#
+#   sudo mkdir -p /etc/systemd/system/ollama.service.d
+#   sudo cp parallel.conf.example /etc/systemd/system/ollama.service.d/parallel.conf
+#   sudo systemctl daemon-reload
+#   sudo systemctl restart ollama
+#
+# Undo:
+#   sudo rm /etc/systemd/system/ollama.service.d/parallel.conf
+#   sudo systemctl daemon-reload
+#   sudo systemctl restart ollama
+#
+# Set GX10_PARALLEL in athena.conf to the same number so time estimates stay honest.
+
+[Service]
+Environment="OLLAMA_NUM_PARALLEL=3"
+# Uncomment to keep more than one model loaded. Match OLLAMA_MAX_LOADED_MODELS.
+# Environment="OLLAMA_MAX_LOADED_MODELS=2"

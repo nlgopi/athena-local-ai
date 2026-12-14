@@ -1,0 +1,74 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'review/**']
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -v
+      - run: python3 -m compileall -q hermes mac optional-tests
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz -o "$RUNNER_TEMP/scan.tar.gz"
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  $RUNNER_TEMP/scan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scan.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan for secrets
+        run: |
+          "$RUNNER_TEMP/gitleaks" git . --redact
+          "$RUNNER_TEMP/gitleaks" dir . --redact
+      - name: Check commit privacy without printing addresses
+        run: |
+          git log --format='%ae%n%ce%n%B' | python3 tests/check_identity.py
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Check the shell scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR \
+            optional-tests/*.sh \
+            scripts/install-mac.sh \
+            scripts/install-gx10.sh \
+            scripts/doctor.sh \
+            mac/athena/lib/load-conf.sh \
+            mac/athena/start.sh \
+            mac/athena/stop.sh \
+            mac/athena/jobs.sh \
+            mac/athena/voices.sh \
+            mac/athena/hud.sh \
+            mac/athena/mic-check.sh \
+            mac/athena/autostart.sh \
+            mac/athena/athena.command \
+            mac/athena/bin/athena-tts \
+            mac/athena/debug/miccheck.command
