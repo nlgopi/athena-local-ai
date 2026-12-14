@@ -43,15 +43,15 @@ If your Mac slows down, close other memory-heavy apps and use a smaller model. D
 
 The small model above is for learning. The default two-machine configuration downloads larger models. To try a smaller, Mac-only setup, prepare the settings **before** running the installer. Use a dedicated test account. You need Git, Homebrew, Python 3.10 or newer and [Hermes Agent](https://github.com/NousResearch/hermes-agent) for this part. Review [the privacy notes](../SECURITY.md).
 
+On this repository’s GitHub home page, choose **Code → Download ZIP** and double-click the download to extract it. If you already cloned the project, use your existing folder. In Terminal, type `cd` followed by a space, drag the extracted project folder into the window and press Return. Run `ls` and check that you see `athena.conf.example` and `scripts` before continuing.
+
 ```bash
-git clone https://github.com/nlgopi/athena-local-ai-clean.git
-cd athena-local-ai-clean
 mkdir -p "$HOME/athena-clean"
 cp -n athena.conf.example "$HOME/athena-clean/athena.conf"
 nano "$HOME/athena-clean/athena.conf"
 ```
 
-If you already have the repository, open its folder in Terminal and skip the first two lines. The copy command preserves an existing settings file. **Replace** the five existing lines below in the editor. Duplicate names cause setup to stop.
+The copy command preserves an existing settings file. **Replace** the five existing lines below in the editor. Duplicate names cause setup to stop.
 
 ```ini
 MAC_ONLY=on
