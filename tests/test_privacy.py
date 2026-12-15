@@ -131,6 +131,88 @@ class Privacy(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.r._gx()
 
+    def test_finished_job_survives_cancel(self):
+        job = dict(n=1, state="ready", stop=threading.Event())
+        self.r._JOBS.append(job)
+        self.assertIsNone(self.r._cancel_n(1, "voice"))
+        self.assertEqual(job["state"], "ready")
+        self.assertFalse(job["stop"].is_set())
+
+    def test_late_answer_after_cancel_is_not_saved(self):
+        r = self.r
+        job = dict(n=1, state="running", text="example", hist=[], started=time.time(),
+                   stop=threading.Event())
+        r._JOBS.append(job)
+        def late(*args, **kwargs):
+            r._cancel_n(1, "voice")
+            return "late answer"
+        with patch.object(r, "_ask_gx10", late), patch.object(r, "_save_answer") as save:
+            r._run_job(job)
+        save.assert_not_called()
+        self.assertEqual(job["state"], "cancelled")
+        self.assertNotIn("cancelling", job)
+
+    def test_display_metadata_excludes_custom_alias_and_report(self):
+        import sys
+        view = Mock()
+        view.screens = [Mock(width=800, height=600)]
+        spec = importlib.util.spec_from_file_location("display", ROOT / "mac/athena/hud/hud.py")
+        hud = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, webview=view):
+            spec.loader.exec_module(hud)
+        r = self.r
+        r._conf = lambda key, default: "on" if key in ("SAVE_RESULTS", "BACKGROUND") else default
+        for n, model in enumerate(["custom-alias", "qwen99:99b", "qwen3.6:35b-a3b"], 1):
+            job = dict(id=str(n), n=n, kind="answer", title="GX10 answer", text="sample request",
+                       hist=[], state="running", started=time.time(), stop=threading.Event())
+            r._JOBS.append(job)
+            reply = Mock()
+            reply.readline.side_effect = [json.dumps(dict(model=model, message={"content":"sample answer"},
+                                                          done=True)).encode(), b""]
+            with patch.object(r._http, "open", return_value=reply):
+                r._run_job(job)
+            self.assertEqual(job["state"], "ready")
+        cards = hud._jobs()
+        self.assertEqual([j["model"] for j in cards], ["qwen3.6:35b-a3b", None, None])
+        for field in ("path", "text", "summary", "title"):
+            self.assertFalse(any(field in card for card in cards))
+        self.assertNotIn("custom-alias", Path(r._JOBS_FILE).read_text())
+
+    def test_full_queue_never_evicts_active_work(self):
+        r = self.r
+        r._JOBS.extend(dict(n=n, state="queued") for n in range(1, 31))
+        self.assertIn("full", r._start_bg("sample", [], 10, "GX10 answer", "answer"))
+        self.assertEqual([j["n"] for j in r._JOBS], list(range(1, 31)))
+
+    def test_older_running_job_stays_visible(self):
+        r = self.r
+        r._JOBS.append(dict(n=1, state="running"))
+        r._JOBS.extend(dict(n=n, state="done") for n in range(2, 18))
+        r._save_jobs()
+        jobs = json.loads(Path(r._JOBS_FILE).read_text())["jobs"]
+        self.assertEqual(len(jobs), 12)
+        self.assertEqual(jobs[0]["n"], 1)
+        self.assertEqual(jobs[-1]["n"], 17)
+
+    def test_failed_status_update_leaves_no_new_file(self):
+        r = self.r
+        root = Path(r._JOBS_FILE).parent
+        before = set(root.iterdir())
+        with patch.object(r.os, "replace", side_effect=OSError):
+            r._save_jobs()
+        self.assertEqual(set(root.iterdir()), before)
+
+    def test_parallel_status_writes_are_private(self):
+        from concurrent.futures import ThreadPoolExecutor
+        r = self.r
+        r._JOBS.append(dict(n=2, state="running", text="sample request"))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda _: r._save_jobs(), range(24)))
+        path = Path(r._JOBS_FILE)
+        self.assertEqual(path.stat().st_mode & 0o077, 0)
+        self.assertEqual(json.loads(path.read_text())["jobs"][0]["n"], 2)
+        self.assertNotIn("sample request", path.read_text())
+
     def test_opt_in_jobs_and_scoped_expiry(self):
         r = self.r
         self.conf.write_text("SAVE_RESULTS=on\nBACKGROUND=on\n")
