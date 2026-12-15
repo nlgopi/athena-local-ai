@@ -301,7 +301,8 @@ def _ask_gx10(text, conversation_history, system, started=None, stop=None, show=
                 continue
             m = d.get("message") or {}
             if on_first is not None:
-                on_first(); on_first = None
+                on_first(d.get("model"))
+                on_first = None
             if m.get("content"):
                 parts.append(m["content"]); stage = "writing"
             if show and time.time() - last_ui > 1.0:
@@ -350,17 +351,44 @@ def _active():
         return [j for j in _JOBS if j["state"] in ("queued", "running")]
 
 
+_SAVE_LOCK = threading.Lock()
+# Never copy arbitrary server labels or personal model aliases into the status file.
+_PUBLIC_TAGS = frozenset({
+    "qwen3.6:35b-a3b", "qwen3-coder:30b", "qwen4:35b-a3b",
+    "gpt-oss:20b", "gpt-oss:120b", "llama3.1:8b", "gemma3:12b",
+})
+
+
 def _save_jobs():
+    # Workers and voice commands can publish updates at the same time.
+    with _SAVE_LOCK:
+        _write_jobs()
+
+
+def _write_jobs():
+    keep = ("n", "kind", "title", "state", "eta", "started", "finished",
+            "path", "first_chunk", "created", "model", "cancelling")
+    # Keep active jobs visible even when newer requests finish first.
+    active = {"queued", "running"}
+    with _JLOCK:
+        live = [j for j in _JOBS if j.get("state") in active]
+        recent = [j for j in _JOBS if j.get("state") not in active]
+        slots = max(0, 12 - len(live))
+        rows = live + (recent[-slots:] if slots else [])
+        jobs = [{k: j.get(k) for k in keep} for j in rows]
+    data = {"ts": time.time(), "max_jobs": _max_jobs(), "parallel": _parallel(), "jobs": jobs}
+    tmp = None
     try:
-        keep = ("n", "kind", "title", "state", "eta", "started", "finished", "path", "first_chunk", "created")
-        data = {"ts": time.time(), "max_jobs": _max_jobs(), "parallel": _parallel(),
-                "jobs": [{k: j.get(k) for k in keep} for j in _JOBS[-12:]]}
-        tmp = _JOBS_FILE + ".tmp"
-        with open(tmp, "w") as f:
+        with tempfile.NamedTemporaryFile("w", dir=Path(_JOBS_FILE).parent, delete=False) as f:
+            tmp = f.name
             json.dump(data, f)
         os.replace(tmp, _JOBS_FILE)
     except OSError:
-        pass
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def _max_jobs():
@@ -398,18 +426,27 @@ def _run_job(job):
     _save_jobs()
     sysmsg = _ANSWER_SYS
     try:
-        def first():
-            job["first_chunk"] = time.time(); _save_jobs()
+        def first(model):
+            job["first_chunk"] = time.time()
+            if isinstance(model, str) and model in _PUBLIC_TAGS:
+                job["model"] = model
+            _save_jobs()
         out = _ask_gx10(job["text"], job["hist"], sysmsg, started=job["started"], stop=job["stop"], show=False,
                         on_first=first)
-        path = _save_answer(out)
-        job.update(finished=time.time(), path=path, summary=_summary(out), state="ready")
+        with _JLOCK:
+            if job["stop"].is_set():
+                raise Cancelled()
+            path = _save_answer(out)
+            job.update(finished=time.time(), path=path, summary=_summary(out), state="ready")
         _announce_line(job)
     except Cancelled:
         job.update(state="cancelled", finished=time.time())
     except Exception as e:
-        job.update(state="failed", finished=time.time())
-        _announce_line(job)
+        with _JLOCK:
+            job.update(state="cancelled" if job["stop"].is_set() else "failed", finished=time.time())
+        if job["state"] == "failed":
+            _announce_line(job)
+    job.pop("cancelling", None)
     job.pop("text", None)
     job.pop("hist", None)
     _save_jobs()
@@ -443,12 +480,16 @@ def _worker():
 def _start_bg(text, hist, secs, title, kind):
     act = _active()
     with _JLOCK:
+        if len(_JOBS) >= 30:
+            finished = next((i for i, j in enumerate(_JOBS) if j["state"] not in ("queued", "running")), None)
+            if finished is None:
+                return "The job queue is full. Try again when a job finishes."
+            del _JOBS[finished]
         _NEXT["n"] += 1
         job = {"id": f"{time.time():.3f}", "n": _NEXT["n"], "kind": kind, "title": title, "text": text,
                "hist": [], "eta": secs, "state": "queued", "started": 0.0, "created": time.time(),
                "stop": threading.Event()}
         _JOBS.append(job)
-        del _JOBS[:-30]
     _save_jobs(); _WAKE.set()
     p = _parallel()
     ahead = sum(max(5, j["eta"] - (time.time() - j["started"] if j["started"] else 0)) for j in act)
@@ -491,11 +532,13 @@ def _status_answer():
 def _cancel_n(n, by):
     with _JLOCK:
         j = next((x for x in _JOBS if x["n"] == n), None)
-    if not j or j["state"] not in ("queued", "running", "to_build", "ready"):
-        return None
-    j["stop"].set()
-    if j["state"] != "running":
-        j["state"] = "cancelled"
+        if not j or j["state"] not in ("queued", "running"):
+            return None
+        j["stop"].set()
+        if j["state"] == "queued":
+            j.update(state="cancelled", finished=time.time())
+        else:
+            j["cancelling"] = True
     _save_jobs()
     if j["state"] == "running":
         return f"Cancellation requested for job {n}."

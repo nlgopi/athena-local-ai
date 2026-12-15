@@ -53,14 +53,17 @@ def _job():
 def _jobs():
     """Compact background job list for the HUD: live jobs plus ones finished in the last 10 minutes."""
     try:
-        d = json.load(open(JOBS))
+        with open(JOBS) as f:
+            d = json.load(f)
         now, out = time.time(), []
         for j in d.get("jobs", []):
             st = j.get("state")
             if st in ("queued", "running", "ready", "to_build", "building") or \
                     (st in ("done", "cancelled", "failed") and now - (j.get("finished") or 0) < 600):
-                out.append(j)
-        return out[-5:]
+                # The visual only needs status metadata, never saved paths or answers.
+                out.append({k: j.get(k) for k in
+                            ("n", "created", "state", "started", "eta", "model", "cancelling")})
+        return sorted(out, key=lambda x: (x["state"] not in ("running", "queued", "building"), -x["n"]))
     except Exception:
         return []
 

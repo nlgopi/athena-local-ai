@@ -1,13 +1,19 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Athena</title>
 <style>
-html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:default;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%}
 #label{position:fixed;left:0;right:0;bottom:9vh;text-align:center;color:#7fe9ff;letter-spacing:.6em;font-size:2.2vh;font-weight:300;text-shadow:0 0 12px #00d0ff}
 #name{position:fixed;left:0;right:0;top:7vh;text-align:center;color:#bff6ff;letter-spacing:1.2em;font-size:3.2vh;font-weight:200;text-shadow:0 0 18px #00c8ff}
 #clock{position:fixed;right:4vw;top:4vh;color:#5fd8f5;font-size:1.8vh;letter-spacing:.3em;opacity:.7}
 #status{position:fixed;left:0;right:0;bottom:5vh;text-align:center;color:#ffc061;font-size:1.7vh;letter-spacing:.18em;opacity:.85;text-shadow:0 0 10px #ff9a00}
-#jobs{position:fixed;left:4vw;bottom:5vh;color:#7fe9ff;font-size:1.5vh;letter-spacing:.12em;line-height:1.7;opacity:.85;text-align:left;white-space:pre;font-family:Menlo,monospace}
+#jobs{position:fixed;left:3vw;top:21vh;width:26vw;max-height:55vh;overflow:auto;color:#bdf4ff;font:clamp(12px,1.1vw,18px)/1.5 Menlo,monospace}
+#jobs header{position:sticky;top:0;background:#000810;padding:.4em 0}
+#jobs section{margin:.5em 0;border-left:2px solid #51d1e7;background:#041722ef;padding:.65em}
+#jobs button{background:#062331;color:#b5f4ff;border:1px solid #286073;border-radius:7px;font:inherit;padding:.25em .5em;margin:.15em;cursor:pointer}
+#jobs button:hover,#jobs button:focus-visible{background:#12516a}
+#jobs section button{float:right;margin:0}
+#jobs small{display:block;color:#70cfe2;overflow-wrap:anywhere}
 #hint{position:fixed;left:4vw;top:4vh;color:#3aa9c4;font-size:1.4vh;letter-spacing:.2em;opacity:.5}
 </style></head>
 <body><canvas id="c"></canvas><div id="name">ATHENA</div><div id="label">STANDBY</div><div id="clock"></div><div id="status"></div><div id="jobs"></div><div id="hint">PRESS ESC TO HIDE</div>
@@ -25,8 +31,55 @@ function showJob(j){const el=document.getElementById('status');if(!j){el.textCon
  const t=Date.now()/1000-j.started;let x=(j.bg?'BACKGROUND \u00b7 ':'')+(STG[j.stage]||j.stage.toUpperCase())+' \u00b7 '+(j.title||'')+' \u00b7 '+fmt(t);
  if(j.stage!=='mac'&&j.eta)x+=' / ~'+fmt(j.eta);if(j.chars)x+=' \u00b7 '+j.chars+' chars';if(j.queued>0)x+=' \u00b7 '+j.queued+' waiting';el.textContent=x}
 const JST={queued:'QUEUED',running:'RUNNING',ready:'READY',to_build:'READY TO BUILD',building:'BUILDING',done:'DONE',cancelled:'CANCELLED',failed:'FAILED'};
-function showJobs(js){const el=document.getElementById('jobs');if(!js||!js.length){el.textContent='';return}const now=Date.now()/1000;
- el.textContent='JOBS\n'+js.map(j=>{let t='#'+j.n+'  '+(JST[j.state]||j.state)+'  '+(j.title||'');if(j.state==='running'&&j.started)t+='  '+fmt(now-j.started)+' / ~'+fmt(j.eta);return t}).join('\n')}
+// Keep display preferences in memory. A reused job number must start visible.
+const hiddenJobs=new Set();
+const cardKey=j=>JSON.stringify([j.n,j.created]);
+const finished=j=>['done','ready','failed','cancelled'].includes(j.state);
+function showJobs(js=[]){
+ const el=document.getElementById('jobs');
+ const jobs=js||[];
+ const key=JSON.stringify(jobs);
+ if(el.dataset.key!==key){
+  el.dataset.key=key;
+  el.replaceChildren();
+  const buttons=document.createElement('header');
+  function button(parent,label,action,title){
+   const b=document.createElement('button');
+   b.textContent=label;
+   b.title=title;
+   b.setAttribute('aria-label',title);
+   b.onclick=()=>{action();delete el.dataset.key;showJobs(jobs)};
+   parent.append(b);
+  }
+  const done=jobs.filter(finished);
+  const present=new Set(done.map(cardKey));
+  for(const id of hiddenJobs)if(!present.has(id))hiddenJobs.delete(id);
+  if(done.length>hiddenJobs.size)button(buttons,'Clear finished',()=>{
+   for(const job of done)hiddenJobs.add(cardKey(job))
+  },'Hide all finished jobs');
+  if(hiddenJobs.size)button(buttons,'Restore ('+hiddenJobs.size+')',()=>hiddenJobs.clear(),'Restore hidden jobs');
+  if(buttons.childElementCount)el.append(buttons);
+  for(const j of jobs){
+   if(hiddenJobs.has(cardKey(j)))continue;
+   const row=document.createElement('section');
+   if(finished(j))button(row,'×',()=>hiddenJobs.add(cardKey(j)),'Hide job '+j.n);
+   row.append('#'+j.n+'  '+(j.cancelling?'CANCELLING':JST[j.state]||j.state));
+   const info=document.createElement('small');
+   info.textContent='GX10'+(j.model?' · '+j.model:'');
+   if(j.state==='running'&&j.started){
+    const clock=document.createElement('span');
+    clock.dataset.start=j.started;
+    clock.dataset.eta=j.eta||0;
+    info.append(clock);
+   }
+   row.append(info);
+   el.append(row);
+  }
+ }
+ for(const clock of el.querySelectorAll('[data-start]')){
+  clock.textContent=' · '+fmt(Date.now()/1000-Number(clock.dataset.start))+' / ~'+fmt(Number(clock.dataset.eta));
+ }
+}
 async function poll(){try{const r=await window.pywebview.api.get_state();setState(r.state);showJob(r.job);showJobs(r.jobs)}catch(e){}setTimeout(poll,120)}
 addEventListener('pywebviewready',poll);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&window.pywebview)window.pywebview.api.dismiss()});
