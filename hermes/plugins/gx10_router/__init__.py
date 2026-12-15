@@ -5,7 +5,6 @@ import tempfile
 import json, os, re, socket, sys, threading, time, urllib.request
 
 # Defaults match athena.conf.example. Live values are read on each request.
-_DEFAULT_GX_HOST = "192.168.246.2"
 _DEFAULT_GX_PORT = 11434
 _DEFAULT_GX_MODEL = "qwen3.6:35b-a3b"
 _DEFAULT_JUDGE_MODEL = "qwen3.5:4b-q8_0"
@@ -14,7 +13,7 @@ GX_TIMEOUT = 270                          # plugins.hook_callback_timeout in con
 LONG_CHARS = 600
 _CONF = os.path.expanduser("~/athena-clean/athena.conf")
 _STATUS = os.path.expanduser("~/athena-clean/run/status.json")   # read by the HUD and athena_hud (spoken ETA)
-_CANCEL = os.path.expanduser("~/athena-clean/run/cancel")        # written by athena_hud on "Athena, stop/cancel"
+_CANCEL = os.path.expanduser("~/athena-clean/run/cancel")
 _SIZE_X = {"small": 0.6, "medium": 1.0, "large": 1.8}
 _RESULTS = os.path.expanduser("~/athena-clean/results")         # full text of every background GX10 answer
 _ANNOUNCE = os.path.expanduser("~/athena-clean/run/announce.jsonl")  # finished jobs; athena_hud speaks + prints them
@@ -120,7 +119,7 @@ def _conf(key, default):
 
 def _gx():
     """GX10 address, port and model from athena.conf, read on each use."""
-    host = _conf_raw("GX10_HOST", _DEFAULT_GX_HOST)
+    host = _conf_raw("GX10_HOST", "")
     address = ipaddress.IPv4Address(host)
     if not any(address in ipaddress.ip_network(net) for net in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")):
         raise ValueError("GX10 must be on a private network")
@@ -150,11 +149,11 @@ def _routing_off():
 
 
 def _reachable(timeout=0.7):
-    host, port, _model = _gx()
     try:
+        host, port, _model = _gx()
         with socket.create_connection((host, port), timeout=timeout):
             return True
-    except OSError:
+    except (ValueError, OSError):
         return False
 
 
@@ -498,19 +497,45 @@ def _cancel_n(n, by):
     if j["state"] != "running":
         j["state"] = "cancelled"
     _save_jobs()
+    if j["state"] == "running":
+        return f"Cancellation requested for job {n}."
     return f"Cancelled job {n}, {j['title']}."
 
 
-def _cancel_bg(text):
-    m = _CANCELN.search(text)
-    if m:
-        return _cancel_n(_n_of(m.group(1)), repr(text[:40])) or "There's no job with that number to cancel."
-    act = _active()
-    if not act:
+def _job_control(text):
+    """Require one complete job reference before selecting a result or cancelling."""
+    phrase = " ".join(text.casefold().strip(" .?!,").split())
+    phrase = re.sub(r"^(?:please |can you |could you )+", "", phrase)
+    phrase = re.sub(r",? please$", "", phrase)
+    match = re.fullmatch(r"(read|repeat|cancel|abort|stop)(?: (.*))?", phrase)
+    clarify = "Which job number do you mean?"
+    if not match:
+        if _CANCELQ.match(text) or _CANCELN.search(text):
+            return clarify
         return None
-    allj = re.search(r"\b(?:everything|all)\b", text, re.I)
-    msgs = [_cancel_n(j["n"], repr(text[:40])) for j in (act if allj else [act[-1]])]
-    return " ".join(m for m in msgs if m)
+    verb, arg = match[1], match[2] or ""
+    if verb == "stop" and arg in ("", "talking"):
+        return "Stopped speaking."
+    ref = re.fullmatch(r"(?:the )?(?:jobs?\b(?: number\b)?|number\b|no\.|#)\s*#?\s*(.*)", arg)
+    if not ref:
+        if verb in ("cancel", "abort") or arg in ("", "it", "that", "all", "all jobs"):
+            return clarify
+        return None
+    token = ref[1]
+    n = _n_of(token) if re.fullmatch(r"[0-9]{1,9}|[a-z]+", token) else None
+    if not n:
+        return clarify
+    if verb in ("cancel", "abort", "stop"):
+        return _cancel_n(n, "voice") or "No matching job to cancel."
+    with _JLOCK:
+        job = next((item for item in _JOBS if item["n"] == n), None)
+        if not job:
+            return f"I don't have job {n}."
+        if job["state"] not in ("ready", "done"):
+            return f"Job {n} is {job['state']}."
+        job["state"] = "done"
+    _save_jobs()
+    return job.get("summary") or "The result is in the assistant window."
 
 
 def _offered():
@@ -567,16 +592,15 @@ def _route(user_message=None, **kw):
     if _routing_off():
         return None
     hist = kw.get("conversation_history")
+    control = _job_control(text)
+    if control is not None:
+        return {"action": "block", "message": control}
     ch = _choice(text) if _JOBS else None
     if ch is not None:
         return ch
     if _STATUSQ.search(text) and len(text) < 120 and _JOBS:
         ans = _status_answer()
         return {"action": "block", "message": ans}
-    if _CANCELQ.match(text) or _CANCELN.search(text):
-        msg = _cancel_bg(text)
-        if msg:
-            return {"action": "block", "message": msg}
     route, _, _ = decide(text, hist)
     if route == "LOCAL":
         return None
