@@ -223,8 +223,10 @@ def _sound(text):
 
 
 def play(text, wait=True):
+    if SHARED.get("muted"):
+        return
     wav = _sound(text)
-    if not wav:
+    if not wav or SHARED.get("muted"):
         return
     SHARED["speaking_until"] = time.time() + 1.0
     p = subprocess.Popen(["afplay", wav])

@@ -1,6 +1,7 @@
 """Route questions to local models. Responses are display data only."""
 from pathlib import Path
 import ipaddress
+import stat
 import tempfile
 import json, os, re, socket, sys, threading, time, urllib.request
 
@@ -621,11 +622,74 @@ def _cancel_n(n, by):
     return f"Cancelled job {n}, {j['title']}."
 
 
+def _saved_report(job):
+    """Open a single owner-only answer inside the results directory."""
+    if _conf("SAVE_RESULTS", "off") != "on":
+        return None
+    path = Path(job.get("path") or "")
+    if path.parent != Path(_RESULTS) or not re.fullmatch(r"athena-job-[a-z0-9_]+[.]txt", path.name):
+        return None
+    try:
+        root = os.open(_RESULTS, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+        finally:
+            os.close(root)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1
+                    or not 0 <= time.time() - info.st_mtime < 86400):
+                return None
+            data = source.read(24001)
+        if len(data) > 24000:
+            return "This report is too long for voice. Use jobs.sh show with its number."
+        text = re.sub(r"```[\s\S]*?(?:```|$)", " Code omitted from speech. ", data.decode())
+        return " ".join(_plain(text).split()) or None
+    except (OSError, UnicodeError):
+        return None
+
+
+def _report_request(phrase):
+    if not re.match(r"^(?:read|repeat|play) (?:the )?(?:full |latest |last |complete )*(?:report\b|result\b)", phrase):
+        return None
+    match = re.fullmatch(
+        r"(?:read|repeat|play) (?:the )?(?:full |complete )?(?:(latest|last) (?:report|result)|"
+        r"(?:report|result)(?: for)?(?: job)?(?: number)? #?([a-z]+|[0-9]{1,9}))", phrase)
+    if not match:
+        return "Which job number do you mean?"
+    if _conf("SAVE_RESULTS", "off") != "on":
+        return "Saved reports are disabled."
+    with _JLOCK:
+        if match[1]:
+            job = max((j for j in _JOBS if j["state"] in ("ready", "done")),
+                      key=lambda j: (j.get("finished") or 0, j["n"]), default=None)
+        else:
+            n = _n_of(match[2])
+            job = next((j for j in _JOBS if j["n"] == n), None)
+        if not job:
+            return "I couldn't find that report. Please check the job number."
+        if job["state"] not in ("ready", "done"):
+            return f"Job {job['n']} is {job['state']}."
+    body = _saved_report(job)
+    if not body:
+        return f"The saved answer for job {job['n']} is unavailable or expired."
+    with _JLOCK:
+        job["state"] = "done"
+    _save_jobs()
+    return f"Job {job['n']}. {body}"
+
+
 def _job_control(text):
     """Require one complete job reference before selecting a result or cancelling."""
     phrase = " ".join(text.casefold().strip(" .?!,").split())
     phrase = re.sub(r"^(?:please |can you |could you )+", "", phrase)
     phrase = re.sub(r",? please$", "", phrase)
+    if re.search(r"\b(?:never|do not|don't|don’t)\b", phrase) and re.search(r"\b(?:read|repeat|play)\b.*\b(?:job|report|result)\b", phrase):
+        return "No report selected."
+    report = _report_request(phrase)
+    if report is not None:
+        return report
     match = re.fullmatch(r"(read|repeat|cancel|abort|stop)(?: (.*))?", phrase)
     clarify = "Which job number do you mean?"
     if not match:
@@ -654,7 +718,10 @@ def _job_control(text):
             return f"Job {n} is {job['state']}."
         job["state"] = "done"
     _save_jobs()
-    return job.get("summary") or "The result is in the assistant window."
+    if job.get("summary"):
+        return job["summary"]
+    body = _saved_report(job)
+    return _summary(body) if body else "The saved answer is unavailable or expired."
 
 
 def _offered():
@@ -695,8 +762,7 @@ def _choice(text):
     if _C_SHOW.search(text) or _C_OPEN.search(text):
         return {"action": "block", "message": "Use jobs.sh show with the job number in your own Terminal."}
     if _C_READ.search(text):
-        j["state"] = "done"; _save_jobs()
-        return {"action": "block", "message": j.get("summary") or "It's in the Athena window."}
+        return {"action": "block", "message": "Please say read job followed by one number."}
     return None
 
 

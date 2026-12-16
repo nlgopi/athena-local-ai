@@ -15,8 +15,17 @@ canvas{position:fixed;inset:0;width:100%;height:100%}
 #jobs section button{float:right;margin:0}
 #jobs small{display:block;color:#70cfe2;overflow-wrap:anywhere}
 #hint{position:fixed;left:4vw;top:4vh;color:#3aa9c4;font-size:1.4vh;letter-spacing:.2em;opacity:.5}
+#controls{position:fixed;right:3vw;bottom:4vh;display:flex;gap:.5em;flex-wrap:wrap;max-width:36vw;justify-content:flex-end}
+#controls button{font:inherit;color:#bcf1ff;background:#062331;padding:.6em .85em;border:1px solid #318097;border-radius:9px;cursor:pointer}
+#controls button:disabled{opacity:.45;cursor:default}
+#controls button:focus-visible,#controls button:hover:enabled{outline:2px solid #69e6ff}
+#controls #stop{color:#ffbda9;border-color:#be786a}
 </style></head>
 <body><canvas id="c"></canvas><div id="name">ATHENA</div><div id="label">STANDBY</div><div id="clock"></div><div id="status"></div><div id="jobs"></div><div id="hint">PRESS ESC TO HIDE</div>
+<div id="controls" role="group" aria-label="Playback">
+<button id="pause" disabled>Pause</button><button id="mute">Mute</button>
+<button id="interrupt" title="Cut speech and keep jobs running">Interrupt</button>
+<button id="stop" title="End the conversation and keep jobs running">Stop</button></div>
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d');let W,H,R;
 function rs(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;R=Math.min(W,H)*0.23}addEventListener('resize',rs);rs();
@@ -82,7 +91,16 @@ function showJobs(js=[]){
   clock.textContent=' · '+fmt(Date.now()/1000-Number(clock.dataset.start))+' / ~'+fmt(Number(clock.dataset.eta));
  }
 }
-async function poll(){try{const r=await window.pywebview.api.get_state();setState(r.state);showJob(r.job);showJobs(r.jobs)}catch(e){}setTimeout(poll,120)}
+function playbackControls(r){
+ const pause=document.getElementById('pause'),mute=document.getElementById('mute');
+ pause.textContent=r.paused?'Resume':'Pause';
+ pause.disabled=!r.can_pause;
+ mute.textContent=r.muted?'Unmute':'Mute';
+}
+for(const btn of document.querySelectorAll('#controls button')){
+ btn.onclick=()=>window.pywebview.api.playback(btn.textContent.toLowerCase());
+}
+async function poll(){try{const r=await window.pywebview.api.get_state();playbackControls(r);setState(r.state);showJob(r.job);showJobs(r.jobs)}catch(e){}setTimeout(poll,120)}
 addEventListener('pywebviewready',poll);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&window.pywebview)window.pywebview.api.dismiss()});
 function rgba(c,a){return`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`}
