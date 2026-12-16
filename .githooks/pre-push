@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+while read -r local_ref head remote_ref base; do
+  [[ "$head" =~ ^0+$ ]] && continue
+  if [[ "$base" =~ ^0+$ ]]; then
+    range="origin/main..$head"
+  else
+    range="$base..$head"
+  fi
+  commits=$(git rev-list "$range")
+  for sha in $commits; do
+    python3 -B tests/test_public_export.py "$sha"
+    git show --no-patch --format='%an%n%cn' "$sha" | grep -qvEx 'Athena Maintainers|Athena contributors|GitHub' && {
+      echo 'Unexpected commit identity. Review the local author and committer.' >&2
+      exit 1
+    }
+  done
+  gitleaks git . --log-opts="$range" --redact --no-banner
+done

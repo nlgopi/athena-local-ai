@@ -47,3 +47,9 @@ Open WebUI caveat: no run script or compose file exists in the home folder, and 
 | End to end heavy question through the GX10 | ~17 s for a short JS function; two queued heavy jobs finished in 23.7 s and 20.2 s | Docs |
 | Mac first answer while the local model loads | ~21 s | Docs |
 | Wake word hit rate | Whisper matched 18 of 20 test clips for "Hey Athena" (built-in engine 8 of 20) | Docs |
+
+## Optional two-slot experiment
+
+A separate GX10 trial used one warm Qwen 3.6 35B A3B model, deterministic synthetic number sequences and two 262,144-token slots. A short request arriving during a long one finished in 0.36 s on average versus 4.03 s with one slot (two pairs per configuration). Five longer requests took 14.85 s versus 20.68 s in one batch per configuration. The first long answer slowed from 4.14 s to 5.36 s. All 13 answers in each configuration matched exactly.
+
+These are server timings. They exclude speech, routing, cold starts and model changes. They do not validate an installation of this public build. Check actual overlap between the first and last output tokens, available memory and cancellation on your own setup.

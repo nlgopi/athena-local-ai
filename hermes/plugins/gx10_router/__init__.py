@@ -359,10 +359,78 @@ _PUBLIC_TAGS = frozenset({
 })
 
 
+def _capacity():
+    return min(_max_jobs(), _parallel())
+
+
+def _ordered(waiting, now):
+    # A new short turn may move ahead of a long one at most twice.
+    queue = sorted(waiting, key=lambda j: j["n"])
+    while queue:
+        protected = next((j for j in queue if j.get("passed", 0) >= 2
+                          or now - j.get("created", now) >= 30), None)
+        chosen = protected or next((j for j in queue if j.get("brief")), queue[0])
+        queue.remove(chosen)
+        for older in queue:
+            if older["n"] < chosen["n"]:
+                older["passed"] = older.get("passed", 0) + 1
+        yield chosen
+
+
+def _claim():
+    with _JLOCK:
+        free = _capacity() - sum(j["state"] == "running" for j in _JOBS)
+        waiting = (j for j in _JOBS if j["state"] == "queued")
+        order = _ordered(waiting, time.time())
+        batch = []
+        for _ in range(max(0, free)):
+            job = next(order, None)
+            if job is None:
+                break
+            job.update(state="running", started=time.time())
+            batch.append(job)
+        return batch
+
+
+def _restore_jobs():
+    """Recover display metadata only. Never replay a request after restart."""
+    if _conf("SAVE_RESULTS", "off") != "on":
+        return
+    try:
+        data = json.loads(Path(_JOBS_FILE).read_text())
+    except FileNotFoundError:
+        return
+    now = time.time()
+    restored = []
+    last = int(data.get("last_id", 0))
+    for row in data["jobs"]:
+        n = int(row["n"])
+        last = max(last, n)
+        state = row["state"]
+        finished = row.get("finished") or 0
+        if state in ("queued", "running"):
+            state = "cancelled" if row.get("cancelling") else "interrupted"
+            finished = now
+        if state not in ("interrupted", "failed", "cancelled", "ready", "done") or now - finished >= 86400:
+            continue
+        path = Path(row.get("path") or "")
+        valid = (path.parent == Path(_RESULTS) and re.fullmatch(r"athena-job-[a-z0-9_]+[.]txt", path.name)
+                 and not path.parent.is_symlink() and not path.is_symlink() and path.is_file())
+        if state in ("ready", "done") and not valid:
+            continue
+        restored.append(dict(n=n, kind="answer", state=state, title="GX10 answer", stop=threading.Event(),
+                             created=row.get("created"), finished=finished, path=str(path) if valid else "",
+                             model=row.get("model") if row.get("model") in _PUBLIC_TAGS else None))
+    with _JLOCK:
+        if not _JOBS:
+            _NEXT["n"] = max(last, _NEXT["n"])
+            _JOBS.extend(restored)
+
+
 def _save_jobs():
     # Workers and voice commands can publish updates at the same time.
     with _SAVE_LOCK:
-        _write_jobs()
+        return _write_jobs()
 
 
 def _write_jobs():
@@ -375,20 +443,27 @@ def _write_jobs():
         recent = [j for j in _JOBS if j.get("state") not in active]
         slots = max(0, 12 - len(live))
         rows = live + (recent[-slots:] if slots else [])
+        waiting = [j.copy() for j in live if j["state"] == "queued"]
+        positions = {j["n"]: i for i, j in enumerate(_ordered(waiting, time.time()), 1)}
         jobs = [{k: j.get(k) for k in keep} for j in rows]
-    data = {"ts": time.time(), "max_jobs": _max_jobs(), "parallel": _parallel(), "jobs": jobs}
+        for row in jobs:
+            row["position"] = positions.get(row["n"])
+        last = _NEXT["n"]
+    data = {"ts": time.time(), "last_id": last, "max_jobs": _max_jobs(), "parallel": _capacity(), "jobs": jobs}
     tmp = None
     try:
         with tempfile.NamedTemporaryFile("w", dir=Path(_JOBS_FILE).parent, delete=False) as f:
             tmp = f.name
             json.dump(data, f)
         os.replace(tmp, _JOBS_FILE)
+        return True
     except OSError:
         if tmp:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+        return False
 
 
 def _max_jobs():
@@ -465,20 +540,19 @@ def _worker():
             _cancel_n(n, "jobs.sh")
         except (OSError, ValueError):
             pass
-        with _JLOCK:
-            running = sum(1 for j in _JOBS if j["state"] == "running")
-            start = []
-            for j in _JOBS:
-                if j["state"] == "queued" and running < _max_jobs():
-                    j["state"], j["started"] = "running", time.time(); running += 1; start.append(j)
-        for j in start:
-            threading.Thread(target=_run_job, args=(j,), daemon=True, name=f"gx10-job-{j['n']}").start()
-        if start:
+        start = _claim()
+        if start and not _save_jobs():
+            with _JLOCK:
+                for job in start:
+                    job.update(state="failed", finished=time.time())
+                    job.pop("text", None)
             _save_jobs()
+            continue
+        for job in start:
+            threading.Thread(target=_run_job, args=(job,), daemon=True, name=f"gx10-job-{job['n']}").start()
 
 
 def _start_bg(text, hist, secs, title, kind):
-    act = _active()
     with _JLOCK:
         if len(_JOBS) >= 30:
             finished = next((i for i, j in enumerate(_JOBS) if j["state"] not in ("queued", "running")), None)
@@ -489,25 +563,26 @@ def _start_bg(text, hist, secs, title, kind):
         job = {"id": f"{time.time():.3f}", "n": _NEXT["n"], "kind": kind, "title": title, "text": text,
                "hist": [], "eta": secs, "state": "queued", "started": 0.0, "created": time.time(),
                "stop": threading.Event()}
+        job["brief"] = len(text) <= 500 and bool(re.search(
+            r"\b(?:briefly|one sentence|in a sentence|short answer|just the (?:answer|number))\b", text, re.I))
         _JOBS.append(job)
-    _save_jobs(); _WAKE.set()
-    p = _parallel()
-    ahead = sum(max(5, j["eta"] - (time.time() - j["started"] if j["started"] else 0)) for j in act)
-    total = int(round((secs + ahead / p) / 5) * 5) if act else secs
-    what = "Working on it" if kind == "answer" else "Planning it"
-    tail = ("I'll tell you when it's ready." if kind == "answer"
-            else "I'll ask you before I do anything on the Mac.")
-    if not act:
-        return f"Job {job['n']}. {what} on the GX10, about {_spoken_secs(secs)}. {tail}"
-    return (f"Job {job['n']}. {what} on the GX10 alongside {len(act)} other job{'s' if len(act) > 1 else ''}, "
-            f"about {_spoken_secs(max(10, total))}. {tail}")
+    if not _save_jobs():
+        with _JLOCK:
+            if job["state"] == "queued":
+                job.update(state="failed", finished=time.time())
+                job.pop("text", None)
+                return "Could not save the queue. The request was not started."
+    _WAKE.set()
+    return f"Job {job['n']} accepted. I'll tell you when it's ready."
 
 
 def _job_line(j, now):
     if j["state"] == "running":
+        if j.get("cancelling"):
+            return f"job {j['n']} is cancelling."
         el = int(now - j["started"]); left = max(0, j["eta"] - el)
-        tail = f"about {_spoken_secs(int(round(left / 5) * 5))} to go" if left >= 10 else "almost done"
-        wait = "" if j.get("first_chunk") or el < 5 else ", waiting its turn on the GX10"
+        tail = f"about {_spoken_secs(left)} to go" if left else "past the estimate"
+        wait = ", generating" if j.get("first_chunk") else ", awaiting the first token"
         return f"job {j['n']}, {j['title']}, is running{wait}, {tail}."
     return {"queued": f"job {j['n']}, {j['title']}, is waiting in line.",
             "ready": f"job {j['n']}, {j['title']}, is ready.",
@@ -537,6 +612,7 @@ def _cancel_n(n, by):
         j["stop"].set()
         if j["state"] == "queued":
             j.update(state="cancelled", finished=time.time())
+            j.pop("text", None)
         else:
             j["cancelling"] = True
     _save_jobs()
@@ -683,5 +759,7 @@ def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", _block_tools)
     if "gateway" in sys.argv:
         threading.Thread(target=_warm_judge, daemon=True, name="gx10-judge-warm").start()
-        threading.Thread(target=_worker, daemon=True, name="gx10-bg-worker").start()
+        _expire_results()
+        _restore_jobs()
         _save_jobs()
+        threading.Thread(target=_worker, daemon=True, name="gx10-bg-worker").start()

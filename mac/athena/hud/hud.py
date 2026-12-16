@@ -59,11 +59,11 @@ def _jobs():
         for j in d.get("jobs", []):
             st = j.get("state")
             if st in ("queued", "running", "ready", "to_build", "building") or \
-                    (st in ("done", "cancelled", "failed") and now - (j.get("finished") or 0) < 600):
+                    (st in ("done", "cancelled", "failed", "interrupted") and now - (j.get("finished") or 0) < 600):
                 # The visual only needs status metadata, never saved paths or answers.
                 out.append({k: j.get(k) for k in
-                            ("n", "created", "state", "started", "eta", "model", "cancelling")})
-        return sorted(out, key=lambda x: (x["state"] not in ("running", "queued", "building"), -x["n"]))
+                            ("n", "created", "state", "started", "eta", "model", "cancelling", "position", "first_chunk")})
+        return sorted(out, key=lambda x: ({"running": 0, "queued": 1}.get(x["state"], 2), x.get("position") or 0, -x["n"]))
     except Exception:
         return []
 

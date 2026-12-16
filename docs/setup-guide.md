@@ -147,7 +147,7 @@ What it does:
 
 The relay runs in your login session. This installer leaves boot-time lingering unchanged.
 
-Ollama on the GX10 still does one request at a time. Changing that needs a password and is not part of the install. See `gx10/systemd/ollama.service.d/parallel.conf.example` and the [roadmap](../ROADMAP.md).
+The example assumes one generation slot. Changing that needs a password and is not part of the install. See `gx10/systemd/ollama.service.d/parallel.conf.example` and the [roadmap](../ROADMAP.md).
 
 ## 6. The optional web page
 
@@ -212,7 +212,9 @@ Switches in `athena.conf`, read on the next request, no restart:
 | `HUD=off` | No on-screen display. `~/athena-clean/hud.sh on` turns it back on. |
 | `SPEAK_REPLIES=off` | Text only |
 
-`GX10_PARALLEL` is only the number she uses for time estimates. Set it to match the GX10. It does not, by itself, make the GX10 run jobs side by side.
+Athena dispatches up to the lower of `MAX_JOBS` and `GX10_PARALLEL`. Extra jobs wait. Leave the default at one unless the server supports more. For a two-slot experiment, use the optional drop-in on an idle server, verify simultaneous output streams, then set `GX10_PARALLEL=2` on the Mac. Restore the Mac limit to one before undoing the drop-in. Back up any existing overrides first.
+
+Short questions can pass a waiting job twice. After 30 seconds, older work takes priority at the next opening. Running jobs keep their slots. With saving enabled, Athena can recover recent job status after a restart. An interrupted request must be submitted again.
 
 ## 9. Voice, wake word, and the display
 
