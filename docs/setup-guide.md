@@ -190,7 +190,7 @@ You can overrule her. "Use the GX10" or "think hard" sends the request across. "
 
 Background mode is off by default. Set both `BACKGROUND=on` and `SAVE_RESULTS=on` to enable it.
 
-Ask for status, cancellation or a summary. To view a saved answer, use the commands below yourself.
+Ask for status, cancellation or a summary. With saving enabled, say “Read job two” for a summary or “Read the full report for job two” for its text. “Read the latest report” selects by completion time. The reader omits fenced code, refuses expired files and directs answers larger than 24,000 bytes to the screen. Hermes may limit spoken length. To view an answer, use the commands below.
 
 Useful commands:
 
@@ -217,6 +217,10 @@ Athena dispatches up to the lower of `MAX_JOBS` and `GX10_PARALLEL`. Extra jobs 
 Short questions can pass a waiting job twice. After 30 seconds, older work takes priority at the next opening. Running jobs keep their slots. With saving enabled, Athena can recover recent job status after a restart. An interrupted request must be submitted again.
 
 ## 9. Voice, wake word, and the display
+
+Use Pause and Resume for an active Hermes afplay reply. They rely on the player handle provided by Hermes and are unavailable on other players. The player timeout still applies. Interrupt cuts playback. Stop ends the conversation while jobs continue. Mute silences Athena for the session until Unmute. It leaves microphone settings alone.
+
+During speech try “Athena, pause”, “Athena, continue”, “Athena, stop talking” or “Athena, stand by”. Use the on-screen controls if room echo masks a command. The assistant can mishear speech, including negation. Test in private before reading sensitive information aloud.
 
 The wake phrase in the example settings is `hey athena`. Speech-to-text often spells the name strangely: Astina, Tina, Dina, and similar. The matcher accepts those near the start of a short phrase. That is a hearing problem, not a second name.
 

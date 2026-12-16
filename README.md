@@ -38,6 +38,8 @@ flowchart LR
 - See a full-screen display while she listens, thinks, or speaks. You can turn it off.
 - Let a small model choose the route. Say "use the GX10" or "do it locally" when you want to overrule her.
 - With opt-in result storage, keep talking while a hard question runs in the background. Ask "what are you working on?" or "cancel job 2".
+- Say “Read the full report for job two” or “Read the latest report” when saving is enabled. The latest report is the most recently completed answer.
+- Use **Interrupt** to cut speech, **Stop** to end the conversation, and **Mute** for speaker silence. Active jobs continue. Pause and Resume require a supported Hermes player.
 - While the display is open, use **×** to hide one finished job, **Clear finished** to hide all finished jobs or **Restore** to bring back hidden cards still in the list. These choices last until the display reloads. They leave work and saved answers intact. The display shows recognized model tags reported by the GX10 and omits custom aliases.
 - If the GX10 is off or unplugged, the Mac answers instead. You get no error, just a slower reply.
 - Ask for step-by-step guidance and review any suggested commands yourself.

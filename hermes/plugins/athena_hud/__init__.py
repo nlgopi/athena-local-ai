@@ -9,6 +9,8 @@
 3. Interrupting: say "Athena, stop" while she is talking and she stops
    talking and listens. Other talking over her is ignored (it never cancels her work).
 4. Wake/listen fixes, supervisor and speed-ups live in wakefix.py."""
+import signal
+from pathlib import Path
 import gc, json, os, re, subprocess, sys, tempfile, threading, time, weakref
 
 _STATE = os.path.expanduser("~/athena-clean/run/state.json")
@@ -84,7 +86,7 @@ def _announce(batch, cli, speak):
         parts.append(f"Job {a['n']} is ready. Would you like a summary?")
     text = " ".join(parts)
     _mark_offered([a["n"] for a in ok])
-    if not speak or not text:
+    if not speak or not text or _muted.is_set():
         return
     wf = _WF.get("mod")
     try:
@@ -93,7 +95,7 @@ def _announce(batch, cli, speak):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write(text)
         wav = f.name[:-4] + ".wav"
-        if subprocess.run([_TTS, f.name, wav], capture_output=True, timeout=90).returncode == 0:
+        if subprocess.run([_TTS, f.name, wav], capture_output=True, timeout=90).returncode == 0 and not _muted.is_set():
             subprocess.run(["afplay", wav], timeout=120)
         for p in (f.name, wav):
             try:
@@ -132,9 +134,10 @@ def _norm(text):
 
 def _conf(key, default="on"):
     try:
-        for line in open(_CONF, encoding="utf-8"):
-            if line.strip().upper().startswith(key + "="):
-                return line.split("=", 1)[1].strip().lower()
+        with open(_CONF, encoding="utf-8") as settings:
+            for line in settings:
+                if line.strip().upper().startswith(key + "="):
+                    return line.split("=", 1)[1].strip().lower()
     except OSError:
         pass
     return default
@@ -163,7 +166,90 @@ def _afplay_running():
         return False
 
 
+_muted = threading.Event()
+_player_lock = threading.RLock()
+_paused = None
+_control_dir = Path(_STATE).parent / "playback"
+
+
+def _player():
+    try:
+        from tools import voice_mode
+        proc = getattr(voice_mode, "_active_playback", None)
+        if proc and proc.poll() is None and isinstance(proc.args, (list, tuple)) and proc.args:
+            if os.path.basename(proc.args[0]) == "afplay":
+                return proc
+    except (ImportError, OSError, TypeError):
+        pass
+    return None
+
+
+def _pause(enabled):
+    """Only signal the active Hermes child. Never accept a PID from the display."""
+    global _paused
+    with _player_lock:
+        proc = _player()
+        if _paused is not None and _paused is not proc:
+            old, _paused = _paused, None
+            if old.poll() is None:
+                old.send_signal(signal.SIGCONT)
+        if not proc:
+            return False
+        if enabled and _paused is None:
+            proc.send_signal(signal.SIGSTOP)
+            _paused = proc
+        elif not enabled and _paused is proc:
+            proc.send_signal(signal.SIGCONT)
+            _paused = None
+        return True
+
+
+def _spoken_command(text):
+    # Match the complete utterance. Never act on a suffix of a longer phrase.
+    phrase = re.sub(r"[^a-z0-9']+", " ", text.casefold()).strip()
+    phrase = re.sub(r"^(?:hey )?athena ", "", phrase)
+    return {"pause": "pause", "pause reading": "pause", "continue": "resume",
+            "resume": "resume", "stop": "interrupt", "stop talking": "interrupt",
+            "interrupt": "interrupt", "mute": "mute", "stand by": "stop"}.get(phrase)
+
+
+def _control(cli, action):
+    if action in ("pause", "resume"):
+        return _pause(action == "pause")
+    if action == "stop":
+        return _go_background(cli) if getattr(cli, "_agent_running", False) else _hard_end(cli, "Stop")
+    if action in ("mute", "unmute"):
+        if action == "mute":
+            _muted.set()
+        else:
+            _muted.clear()
+        if _WF.get("mod"):
+            _WF["mod"].SHARED["muted"] = _muted.is_set()
+        cli._voice_tts = not _muted.is_set() and _conf("SPEAK_REPLIES") in ("1","on","true","yes")
+    if action in ("interrupt", "mute"):
+        _mute()
+
+
+def _controls(cli):
+    if _control_dir.is_symlink():
+        return
+    for path in sorted(_control_dir.glob("*.cmd")):
+        try:
+            # Filename contains a timestamp, a session number and a fixed verb.
+            path.unlink()
+            stamp, session, verb = path.stem.split("-")
+            current = _WF["mod"].SHARED["session"] if _WF.get("mod") else 0
+            if session == str(current) and 0 <= time.time_ns() - int(stamp) < 3_000_000_000:
+                _control(cli, verb)
+        except (OSError, ValueError):
+            continue
+
+
 def _mute():
+    try:
+        _pause(False)
+    except OSError:
+        pass
     try:
         from tools.voice_mode import stop_playback
         stop_playback()
@@ -173,6 +259,8 @@ def _mute():
 
 
 def _say(text):
+    if _muted.is_set():
+        return
     try:
         if _WF.get("mod"):
             _WF["mod"].play(text)
@@ -196,7 +284,7 @@ def _write(state):
     tmp = _STATE + ".tmp"
     sess = _WF["mod"].SHARED["session"] if _WF.get("mod") else 0
     with open(tmp, "w") as f:
-        json.dump({"state": state, "ts": time.time(), "pid": os.getpid(), "session": sess}, f)
+        json.dump({"state": state, "ts": time.time(), "pid": os.getpid(), "session": sess, "muted": _muted.is_set(), "paused": _paused is not None, "can_pause": _player() is not None}, f)
     os.replace(tmp, _STATE)
 
 
@@ -245,6 +333,9 @@ def _state_loop():
                 time.sleep(1.0)
                 continue
             now = time.time()
+            _controls(cli)
+            if _paused is not None and _paused is not _player():
+                _pause(False)
             if now - last_conf > 5:
                 speak, last_conf = _conf("SPEAK_REPLIES") in ("on", "1", "yes", "true"), now
             rec = getattr(cli, "_voice_recording", False)
@@ -256,16 +347,20 @@ def _state_loop():
             wf = _WF.get("mod")
             if wf and playing:
                 wf.SHARED["speaking_until"] = max(wf.SHARED["speaking_until"], now + 0.8)
+            if _muted.is_set():
+                cli._voice_tts = False
+                if playing:
+                    _mute()
             if _background.is_set():
                 cli._voice_tts = False
                 if playing:
                     _mute()
                 if was_running and not running and not tts_pending:
                     _background.clear()
-                    cli._voice_tts = speak
+                    cli._voice_tts = speak and not _muted.is_set()
                     threading.Thread(target=_say, daemon=True, args=(
                         "I've finished that task. The result is in the Athena window.",)).start()
-            elif speak and not getattr(cli, "_voice_tts", False):
+            elif speak and not _muted.is_set() and not getattr(cli, "_voice_tts", False):
                 cli._voice_tts = True
             was_running = running
             try:     # gx10_router started a GX10 job: say the estimated wait once
@@ -454,14 +549,17 @@ def _side_listener_loop():
             if not text:
                 continue
             n = _norm(text)
+            if re.search(r"\b(?:never|don t|do not)\b", n):
+                continue
             if _BYE_ANY.search(n) or (wf and wf.is_bye(text)):
                 if getattr(cli, "_agent_running", False):
                     _go_background(cli)
                 else:
                     _dismissed.set(); _mute(); _end_conv(cli, "bye heard while talking")
-            elif talking and _STOP.fullmatch(n):
-                # Playback control must never cancel a background job.
-                _mute()
+            elif talking:
+                command = _spoken_command(text)
+                if command:
+                    _control(cli, command)
         except Exception as e:
             if wf:
                 wf.SHARED["side_open"] = False

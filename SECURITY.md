@@ -20,3 +20,7 @@ These protections depend on Hermes loading the expected plugins and honoring its
 Run `python3 -B -m unittest discover -s tests -v` and the checks in `.github/workflows/checks.yml`. Test a fresh install in isolation. Verify the active tool list, that requests for system actions produce text only, that Mac-only mode works with the cable removed, and that no transcripts appear in Athena's state files. Review third-party downloads and model licenses separately.
 
 Report problems privately to the repository owner through GitHub private vulnerability reporting if enabled. Otherwise contact the maintainer privately. Include the version, expected behavior and a sanitized example. Keep credentials and real conversations out of public issues.
+
+## Report playback
+
+A spoken request can disclose a saved answer to anyone nearby. Voice recognition does not authenticate a speaker. Keep saving disabled in shared spaces. Full readback requires an owner-only regular answer file in the results folder, checks age at read time and excludes fenced code. Hermes sessions may retain displayed text. The playback controls accept fixed verbs only. They cannot run tools or cancel jobs.

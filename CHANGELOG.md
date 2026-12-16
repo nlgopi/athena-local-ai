@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add Pause, Resume, Mute, Interrupt and Stop to the voice display. Keep playback controls separate from job cancellation.
+- Read a numbered saved answer or the most recently completed report. Reject ambiguous requests, expired files and unsafe paths.
 - Queue work within the configured server capacity. Give short questions priority while protecting older jobs. Show queue position and distinguish startup from generation.
 - Mark unfinished work interrupted after a restart. Never replay a prompt automatically.
 - Add local Git hooks and CI checks for private files, identifiers and unsafe metadata.

@@ -5,6 +5,7 @@ Safety rules (v2): it hides when Athena's state file stops updating for 5 s (cra
 when Athena's process is gone, when Esc is pressed (also ends the conversation), and after
 3 minutes on screen in any case. After Esc it stays hidden until Athena is next woken."""
 import json, os, subprocess, sys, threading, time
+from pathlib import Path
 import webview
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +34,9 @@ def _read():
         d = json.load(open(STATE))
         if time.time() - d.get("ts", 0) > STALE_S or not _alive(d.get("pid", 0)):
             return {"state": "idle", "session": d.get("session")}
-        return {"state": d.get("state", "idle"), "session": d.get("session")}
+        return {"state": d.get("state", "idle"), "session": d.get("session"),
+                "muted": bool(d.get("muted")), "paused": bool(d.get("paused")),
+                "can_pause": bool(d.get("can_pause"))}
     except Exception:
         return {"state": "idle", "session": None}
 
@@ -74,7 +77,20 @@ class Api:
         if _esc["session"] is not None and d.get("session") == _esc["session"]:
             return {"state": "idle"}
         vis = d["state"] != "idle"
-        return {"state": d["state"], "job": _job() if vis else None, "jobs": _jobs() if vis else []}
+        return {**d, "job": _job() if vis else None, "jobs": _jobs() if vis else []}
+
+    def playback(self, action):
+        if DEMO or action not in ("pause", "resume", "mute", "unmute", "interrupt", "stop"):
+            return False
+        d = _read()
+        if d["state"] == "idle" or type(d.get("session")) is not int:
+            return False
+        folder = Path(STATE).parent / "playback"
+        if folder.is_symlink():
+            return False
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / f"{time.time_ns()}-{d['session']}-{action}.cmd").touch(mode=0o600, exist_ok=False)
+        return True
 
     def dismiss(self):
         _esc["session"] = _read().get("session")
@@ -133,11 +149,12 @@ def controller(window):
         time.sleep(0.15)
 
 
-scr = webview.screens[0]
-kw = dict(js_api=api, width=scr.width, height=scr.height, x=0, y=0, frameless=True,
-          on_top=True, hidden=True, background_color="#000000", easy_drag=False)
-try:
-    win = webview.create_window("Athena", os.path.join(HERE, "hud.html"), focus=False, **kw)
-except TypeError:
-    win = webview.create_window("Athena", os.path.join(HERE, "hud.html"), **kw)
-webview.start(controller, win)
+if __name__ == "__main__":
+    scr = webview.screens[0]
+    kw = dict(js_api=api, width=scr.width, height=scr.height, x=0, y=0, frameless=True,
+              on_top=True, hidden=True, background_color="#000000", easy_drag=False)
+    try:
+        win = webview.create_window("Athena", os.path.join(HERE, "hud.html"), focus=False, **kw)
+    except TypeError:
+        win = webview.create_window("Athena", os.path.join(HERE, "hud.html"), **kw)
+    webview.start(controller, win)
