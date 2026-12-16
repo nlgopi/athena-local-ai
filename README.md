@@ -1,5 +1,7 @@
 # Athena
-*Experimental personal project
+*Experimental personal project*
+
+[Changelog](CHANGELOG.md) · [Release and privacy checks](docs/releases.md)
 
 **New to local AI?** [Run your first local model on a Mac](docs/first-model.md). Start with a small text model, then add voice or a second computer when you are ready.
 
@@ -66,7 +68,7 @@ The switches people change most often:
 | `GX10_HOST`, `GX10_PORT` | Where the Mac finds the GX10 |
 | `MAC_MODEL`, `JUDGE_MODEL`, `GX10_MODEL` | Which models to use |
 | `VOICE`, `SPEED`, `WAKE_WORD` | How she sounds, and the wake phrase |
-| `OLLAMA_NUM_PARALLEL`, `GX10_PARALLEL` | How many heavy requests run at once, and what her time estimates assume |
+| `OLLAMA_NUM_PARALLEL`, `GX10_PARALLEL` | How many heavy requests run at once, and how many jobs Athena may dispatch |
 
 ## Guides
 

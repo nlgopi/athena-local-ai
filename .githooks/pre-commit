@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+python3 -B tests/test_public_export.py
+git diff --cached --binary | gitleaks stdin --redact --no-banner

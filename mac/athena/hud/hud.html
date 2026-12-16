@@ -30,11 +30,11 @@ function fmt(s){s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s
 function showJob(j){const el=document.getElementById('status');if(!j){el.textContent='';return}
  const t=Date.now()/1000-j.started;let x=(j.bg?'BACKGROUND \u00b7 ':'')+(STG[j.stage]||j.stage.toUpperCase())+' \u00b7 '+(j.title||'')+' \u00b7 '+fmt(t);
  if(j.stage!=='mac'&&j.eta)x+=' / ~'+fmt(j.eta);if(j.chars)x+=' \u00b7 '+j.chars+' chars';if(j.queued>0)x+=' \u00b7 '+j.queued+' waiting';el.textContent=x}
-const JST={queued:'QUEUED',running:'RUNNING',ready:'READY',to_build:'READY TO BUILD',building:'BUILDING',done:'DONE',cancelled:'CANCELLED',failed:'FAILED'};
+const JST={interrupted:'INTERRUPTED',queued:'QUEUED',running:'RUNNING',ready:'READY',to_build:'READY TO BUILD',building:'BUILDING',done:'DONE',cancelled:'CANCELLED',failed:'FAILED'};
 // Keep display preferences in memory. A reused job number must start visible.
 const hiddenJobs=new Set();
 const cardKey=j=>JSON.stringify([j.n,j.created]);
-const finished=j=>['done','ready','failed','cancelled'].includes(j.state);
+const finished=j=>['done','ready','failed','cancelled','interrupted'].includes(j.state);
 function showJobs(js=[]){
  const el=document.getElementById('jobs');
  const jobs=js||[];
@@ -63,7 +63,9 @@ function showJobs(js=[]){
    if(hiddenJobs.has(cardKey(j)))continue;
    const row=document.createElement('section');
    if(finished(j))button(row,'×',()=>hiddenJobs.add(cardKey(j)),'Hide job '+j.n);
-   row.append('#'+j.n+'  '+(j.cancelling?'CANCELLING':JST[j.state]||j.state));
+   const phase=j.state==='running'?(j.first_chunk?'GENERATING':'STARTING'):
+    j.state==='queued'&&j.position?'QUEUED · '+j.position:JST[j.state]||j.state;
+   row.append('#'+j.n+'  '+(j.cancelling?'CANCELLING':phase));
    const info=document.createElement('small');
    info.textContent='GX10'+(j.model?' · '+j.model:'');
    if(j.state==='running'&&j.started){
