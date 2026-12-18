@@ -69,6 +69,8 @@ def _announce(batch, cli, speak):
     """Print finished background jobs in the Athena window, then ask what the user wants (never over the user).
     After asking, open the mic exactly like a wake word would (no new mic stream), so the user can just answer."""
     from cli import _cprint
+    progress = [a for a in batch if a.get("progress") and 0 <= time.time() - a.get("ts", 0) < 20]
+    batch = [a for a in batch if not a.get("progress")]
     for a in batch:
         try:
             if a.get("failed"):
@@ -82,6 +84,8 @@ def _announce(batch, cli, speak):
     parts = [f"Job {a['n']} failed." for a in bad]
     for a in ok:
         parts.append(f"Job {a['n']} is ready. Would you like a summary?")
+    if progress and not batch:
+        parts.append(str(progress[-1]["progress"])[:900])
     text = " ".join(parts)
     _mark_offered([a["n"] for a in ok])
     if not speak or not text:

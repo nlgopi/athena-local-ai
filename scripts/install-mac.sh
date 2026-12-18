@@ -108,6 +108,8 @@ copy_programs() {
   cp "${_root}/mac/athena/debug/miccheck.py" "${ATHENA_HOME}/debug/miccheck.py"
   cp "${_root}/mac/athena/debug/miccheck.command" "${ATHENA_HOME}/debug/miccheck.command"
   chmod +x "${ATHENA_HOME}/debug/miccheck.command"
+  mkdir -p "${ATHENA_HOME}/browser"
+  cp "${_root}"/mac/athena/browser/*.py "${ATHENA_HOME}/browser/"
   cp "${_root}/scripts/doctor.sh" "${ATHENA_HOME}/doctor.sh"
   chmod +x "${ATHENA_HOME}/doctor.sh"
   ok "Program files are in ${ATHENA_HOME}"
@@ -194,6 +196,37 @@ else
   "${ATHENA_HOME}/venv/bin/python" -m pip install --upgrade pip >>"${ATHENA_HOME}/logs/venv.log" 2>&1
   "${ATHENA_HOME}/venv/bin/python" -m pip install kokoro-onnx pywebview sounddevice >>"${ATHENA_HOME}/logs/venv.log" 2>&1
   ok "Libraries installed. Log: ${ATHENA_HOME}/logs/venv.log"
+fi
+
+# Voice browsing is optional. Nothing is installed for it unless WEB_VOICE=on in athena.conf.
+if [[ "${WEB_VOICE}" == "on" ]]; then
+  browser_python=""
+  for candidate in python3.14 python3.13 python3.12 python3; do
+    if command -v "${candidate}" >/dev/null 2>&1 && "${candidate}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'; then
+      browser_python="$(command -v "${candidate}")"
+      break
+    fi
+  done
+  if [[ -z "${browser_python}" ]]; then
+    note "Voice browsing needs Python 3.12 or newer. Install it with: brew install python@3.12    Then run this script again."
+  elif [[ ! -d "/Applications/Google Chrome.app" ]]; then
+    note "Voice browsing needs Google Chrome in the Applications folder. Install it, then run this script again."
+  else
+    if [[ ! -x "${ATHENA_HOME}/browser/env/bin/python" ]]; then
+      say "Creating a Python environment for voice browsing."
+      "${browser_python}" -m venv "${ATHENA_HOME}/browser/env"
+    fi
+    if "${ATHENA_HOME}/browser/env/bin/python" -c 'import playwright, certifi' >/dev/null 2>&1; then
+      ok "Browser libraries are already installed"
+    else
+      say "Installing the browser libraries (Playwright drives the Chrome you already have)."
+      "${ATHENA_HOME}/browser/env/bin/python" -m pip install --upgrade pip >>"${ATHENA_HOME}/logs/venv.log" 2>&1
+      "${ATHENA_HOME}/browser/env/bin/python" -m pip install playwright certifi >>"${ATHENA_HOME}/logs/venv.log" 2>&1
+      ok "Browser libraries installed"
+    fi
+  fi
+else
+  ok "Voice browsing is off (WEB_VOICE=off). Nothing was installed for it."
 fi
 
 mkdir -p "${HERMES_HOME}/plugins"

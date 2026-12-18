@@ -17,6 +17,8 @@ You can run the Mac on its own. It is slower and better suited to smaller models
 
 **Review build · advice only.** Athena can explain a task or draft code. The launcher restricts tools and the router blocks tool calls. Voice confirmation cannot promote a generated plan to a command. This build still needs testing on the target hardware.
 
+**One optional exception: voice browsing.** It is off by default. With `WEB_VOICE=on`, Athena can open and use websites in a separate Chrome incognito window, and search words go to public search services. See [voice browsing](docs/voice-browser.md) before turning it on.
+
 ## How the pieces fit
 
 ```mermaid
@@ -42,6 +44,7 @@ flowchart LR
 - If the GX10 is off or unplugged, the Mac answers instead. You get no error, just a slower reply.
 - Ask for step-by-step guidance and review any suggested commands yourself.
 - Open an optional browser page on the GX10 if you want to type to the models directly.
+- With optional voice browsing turned on, say "open example.org", "look for appointments" or "check this page for bugs". Anything that sends, books or buys waits for your yes.
 
 ## Quick start for two computers
 
@@ -68,6 +71,7 @@ The switches people change most often:
 | `GX10_HOST`, `GX10_PORT` | Where the Mac finds the GX10 |
 | `MAC_MODEL`, `JUDGE_MODEL`, `GX10_MODEL` | Which models to use |
 | `VOICE`, `SPEED`, `WAKE_WORD` | How she sounds, and the wake phrase |
+| `WEB_VOICE` | `on` turns on [voice browsing](docs/voice-browser.md). It is `off` unless you change it |
 | `OLLAMA_NUM_PARALLEL`, `GX10_PARALLEL` | How many heavy requests run at once, and how many jobs Athena may dispatch |
 
 ## Guides
@@ -75,6 +79,7 @@ The switches people change most often:
 - [Setup guide](docs/setup-guide.md) — step by step, from the cable to the first "Hey Athena"
 - [Why this hardware](docs/why-this-hardware.md) — why a Mac mini and a GX10, and other machines with honest tradeoffs
 - [Mac-only mode](docs/mac-only-mode.md) — run everything on the Mac, and the exact settings to turn routing off
+- [Voice browsing](docs/voice-browser.md) — optional: open and use websites by voice, and what that changes for privacy
 - [Hardware facts](docs/hardware-facts.md) — the only measured speeds in this repository
 - [Roadmap](ROADMAP.md) — faster parallel jobs, and connectors for mail, calendar, documents, invoices, and contacts
 
@@ -87,7 +92,7 @@ The switches people change most often:
 - `docs/` — the guides above
 - `optional-tests/` — old checks that need a running Athena, a speaker, or audio that is not in this repository. They are not part of install and they are not run automatically.
 
-Model files, recordings, logs, and `athena.conf` are ignored by git. Do not add them.
+Model files, recordings, logs, browser reports and `athena.conf` are ignored by git. Do not add them.
 
 ## Privacy
 
