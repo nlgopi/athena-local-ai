@@ -75,5 +75,9 @@ HUD=on
 SPEAK_REPLIES=on
 LAUNCHD_LABEL=com.example.athenaclean
 
+# Voice browsing. Off by default. on = "Hey Athena, open ..." drives a visible, throw-away Chrome incognito
+# window, uses public search services and can click on real websites. Read docs/voice-browser.md first.
+WEB_VOICE=off
+
 # Background answers require SAVE_RESULTS=on. Only answers are stored, for up to a day of active use.
 SAVE_RESULTS=off

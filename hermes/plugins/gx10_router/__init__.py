@@ -704,10 +704,34 @@ def _pre_llm_call(user_message=None, **kw):
     return _route(user_message, **kw)
 
 
+def _web_turn(text):
+    """Optional voice browsing (WEB_VOICE=on). Any fault there leaves the request to the normal route."""
+    if _conf("WEB_VOICE", "off") != "on":
+        return None
+    try:
+        from importlib import util
+        name = "athena_web_bridge"
+        if name not in sys.modules:
+            spec = util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_bridge.py"))
+            mod = util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules[name] = mod
+        reply = sys.modules[name].turn(sys.modules[__name__], text)
+        if isinstance(reply, dict) and reply.get("message"):
+            return {"action": "block", "message": _plain(str(reply["message"]))}
+    except Exception:
+        return None
+    return None
+
+
 def _route(user_message=None, **kw):
     text = str(user_message or "").strip()
     if not text or text.startswith("[Athena router]") or _BYE.match(text):
         return None
+    if not kw.get("parent_session_id"):
+        web = _web_turn(text)
+        if web is not None:
+            return web
     if _routing_off():
         return None
     hist = kw.get("conversation_history")

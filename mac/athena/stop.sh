@@ -58,6 +58,8 @@ fi
 
 add_matches "${A}/hud/hud.py"
 add_matches "${A}/kokoro_server.py"
+add_matches "${A}/browser/runner.py"
+add_matches "${A}/browser/live_browser.py"
 if [[ "${keep_model}" -eq 0 ]]; then
   add_matches "${A}/bin/ollama serve"
 
@@ -98,6 +100,7 @@ rm -f "${A}/run/hermes.pid"
 mkdir -p "${A}/run"
 printf '%s\n' '{"state": "idle", "ts": 0, "pid": 0}' > "${A}/run/state.json"
 rm -f "${A}/run/dismiss"
+rm -rf "${A}/run/controls"
 sleep 1
 
 left=""

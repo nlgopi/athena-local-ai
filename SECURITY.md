@@ -8,6 +8,12 @@ The launcher selects the Hermes clarify toolset. The router also blocks model to
 
 These protections depend on Hermes loading the expected plugins and honoring its tool settings. They do not sandbox Hermes, other plugins, the terminal or the operating system. Test the tool guard after upgrading Hermes. A recording or another person can trigger the wake word. A model can still give unsafe advice or repeat private information. Review generated instructions before acting on them.
 
+## Optional voice browsing
+
+Voice browsing is off by default. With `WEB_VOICE=on` Athena acts on websites, which the rest of this build never does. Model tool calls stay blocked. The browser runs a fixed set of steps chosen by Athena's code in a throw-away Chrome incognito profile. Traffic passes through a filter that allows only public addresses, so a web page cannot reach the Mac, the GX10 or the home network. Downloads are off.
+
+Search words are sent to public search services, and page text is sent to your own models. Buttons that send, buy, book or delete wait for a spoken yes. Passwords, card numbers and one-time codes are never typed. Human checks are never bypassed. Page text is treated as data. These guards reduce risk and cannot remove it. A model can misread a page, and a recording or another person can trigger the wake word. Do not use voice browsing for payments or accounts you cannot afford to have changed. Reports and screenshots stay in `~/athena-clean/browser/exports` until you delete them. See [voice browsing](docs/voice-browser.md).
+
 ## What stays on disk
 
 - The Athena listener and router omit transcript debug logs. Temporary voice files may exist during processing. A crash can leave files behind. The microphone level check uses memory only. The optional wake benchmark works with synthetic speech in memory and never opens a microphone. Other live voice tests can still trigger the listener.

@@ -76,6 +76,15 @@ if [[ "${HUD}" == "on" ]] && ! pgrep -f "${A}/hud/hud.py" >/dev/null 2>&1; then
   nohup "${A}/bin/detach" "${A}/venv/bin/python" "${A}/hud/hud.py" >>"${A}/logs/hud.log" 2>&1 &
 fi
 
+if [[ "${WEB_VOICE}" == "on" ]] && ! pgrep -f "${A}/browser/runner.py" >/dev/null 2>&1; then
+  if [[ -x "${A}/browser/env/bin/python" ]]; then
+    echo "Starting the voice browser helper (Chrome opens only when you ask for a page)..."
+    ATHENA_HOME="${A}" nohup "${A}/bin/detach" "${A}/browser/env/bin/python" -E -s -B "${A}/browser/runner.py" >/dev/null 2>&1 &
+  else
+    echo "WEB_VOICE=on, but the browser environment is missing. Run: bash scripts/install-mac.sh"
+  fi
+fi
+
 # Load the Mac's main model now so the first answer is quicker.
 if [[ "${MAC_MODEL}" =~ ^[A-Za-z0-9._:-]+$ ]]; then
   curl -s --max-time 120 "http://${OLLAMA_BIND}:${OLLAMA_PORT}/api/generate" \

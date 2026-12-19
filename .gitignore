@@ -59,3 +59,8 @@ results/
 *.orig
 *.backup*
 *~
+
+# Voice browser reports and screenshots
+exports/
+**/exports/
+browser/env/

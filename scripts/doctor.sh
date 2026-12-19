@@ -114,6 +114,19 @@ if [[ "${role}" == "Darwin" ]]; then
   else
     note "On-screen display is turned off in settings (HUD=off)."
   fi
+  if [[ "${WEB_VOICE}" == "on" ]]; then
+    if [[ ! -d "/Applications/Google Chrome.app" ]]; then
+      bad "Voice browsing is on, but Google Chrome is not in the Applications folder."
+    elif ! "${ATHENA_HOME}/browser/env/bin/python" -c 'import playwright, certifi' >/dev/null 2>&1; then
+      bad "Voice browsing is on, but its libraries are missing. Run: bash scripts/install-mac.sh"
+    elif pgrep -f "${ATHENA_HOME}/browser/runner.py" >/dev/null 2>&1; then
+      ok "Voice browsing is on and its helper is running"
+    else
+      note "Voice browsing is on. Its helper starts with start.sh."
+    fi
+  else
+    note "Voice browsing is turned off in settings (WEB_VOICE=off)."
+  fi
   echo ""
   echo "Cable to the GX10"
   if athena_mac_only; then

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add optional voice browsing, off by default (`WEB_VOICE=on`). Athena can open and use websites in a separate Chrome incognito window, help with bookings one question at a time, and save bug reports as HTML. Search words go to public search services. Anything that sends, books or buys waits for a spoken yes. Tried on one Mac with typed requests. Microphone use and a fresh install still need testing. See docs/voice-browser.md.
 - Queue work within the configured server capacity. Give short questions priority while protecting older jobs. Show queue position and distinguish startup from generation.
 - Mark unfinished work interrupted after a restart. Never replay a prompt automatically.
 - Add local Git hooks and CI checks for private files, identifiers and unsafe metadata.
